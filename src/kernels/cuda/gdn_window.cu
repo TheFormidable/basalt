@@ -906,7 +906,7 @@ static void launch_tree32(const DecRecArgs& a, int n_tok, dim3 grid, dim3 block,
         check_gdn(cudaFuncSetAttribute(rec_tree32_kernel<NJ>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) smem), "dec_gdn_rec");
         previous = dev;
     }
-    launch_pdl(rec_tree32_kernel<NJ>, grid, block, smem, s, a, n_tok);
+    launch_pdl_cluster(dim3(4), rec_tree32_kernel<NJ>, grid, block, smem, s, a, n_tok);
 }
 
 void dec_gdn_rec(const DecRecArgs& a, int n_tok, void* stream) {
@@ -921,11 +921,11 @@ void dec_gdn_rec(const DecRecArgs& a, int n_tok, void* stream) {
         else if (a.n_embd == 2560) launch_tree32<10>(a, n_tok, grid, block, s);
         else launch_tree32<20>(a, n_tok, grid, block, s);
     } else if (a.n_embd == 5120 && mapped_heads(a) == 48 && !a.stamps && pair_heads()) {
-        const auto launch = [&](auto k) { launch_pdl(k, dim3(grid.x / 2), dim3(2 * S), 0, s, a, n_tok); };
+        const auto launch = [&](auto k) { launch_pdl_cluster(dim3(4), k, dim3(grid.x / 2), dim3(2 * S), 0, s, a, n_tok); };
         if (a.tree_parent) by_rows<PairTreeK, 20>(n_tok, launch);
         else by_rows<PairK, 20>(n_tok, launch);
     } else {
-        by_width<RecK>(a.n_embd, n_tok, [&](auto k) { launch_pdl(k, grid, block, 0, s, a, n_tok); });
+        by_width<RecK>(a.n_embd, n_tok, [&](auto k) { launch_pdl_cluster(dim3(4), k, grid, block, 0, s, a, n_tok); });
     }
     check_gdn(cudaGetLastError(), "dec_gdn_rec");
 }
@@ -939,7 +939,7 @@ void dec_gdn_rec_seg(const DecRecArgs& a, const SegRow* rows, size_t state_off, 
     }
     const dim3 grid((unsigned) (a.h_v * 4), (unsigned) n_rows), block(S);
     const cudaStream_t s = (cudaStream_t) stream;
-    by_width<SegK>(a.n_embd, max_n, [&](auto k) { launch_pdl(k, grid, block, 0, s, a, rows, state_off, dst, off_c, off_hv); });
+    by_width<SegK>(a.n_embd, max_n, [&](auto k) { launch_pdl_cluster(dim3(4), k, grid, block, 0, s, a, rows, state_off, dst, off_c, off_hv); });
     check_gdn(cudaGetLastError(), "dec_gdn_rec_seg");
 }
 

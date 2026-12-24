@@ -148,8 +148,8 @@ void gdn_gating_proj(const float* x, const uint16_t* w_ab, const float* dt, cons
         std::exit(1);
     }
     const dim3 grid((unsigned) ((T + GP_TT - 1) / GP_TT), 1, GP_S);
-    if (HV == 32) gdn_gating_proj_kernel<float, 32><<<grid, 128, 0, (cudaStream_t) stream>>>(x, w_ab, dt, ssm_a, gate, beta, T, K);
-    else gdn_gating_proj_kernel<float, 48><<<grid, 128, 0, (cudaStream_t) stream>>>(x, w_ab, dt, ssm_a, gate, beta, T, K);
+    if (HV == 32) launch_cluster(dim3(1, 1, GP_S), gdn_gating_proj_kernel<float, 32>, grid, dim3(128), 0, (cudaStream_t) stream, x, w_ab, dt, ssm_a, gate, beta, T, K);
+    else launch_cluster(dim3(1, 1, GP_S), gdn_gating_proj_kernel<float, 48>, grid, dim3(128), 0, (cudaStream_t) stream, x, w_ab, dt, ssm_a, gate, beta, T, K);
     check("gdn_gating_proj");
 }
 void gdn_gating_proj(const uint16_t* x, const uint16_t* w_ab, const float* dt, const float* ssm_a, float* gate, float* beta,
@@ -161,8 +161,8 @@ void gdn_gating_proj(const uint16_t* x, const uint16_t* w_ab, const float* dt, c
     }
     const dim3 grid((unsigned) ((T + GP_TT - 1) / GP_TT), 1, GP_S);
     const auto* xb = reinterpret_cast<const __nv_bfloat16*>(x);
-    if (HV == 32) gdn_gating_proj_kernel<__nv_bfloat16, 32><<<grid, 128, 0, (cudaStream_t) stream>>>(xb, w_ab, dt, ssm_a, gate, beta, T, K);
-    else gdn_gating_proj_kernel<__nv_bfloat16, 48><<<grid, 128, 0, (cudaStream_t) stream>>>(xb, w_ab, dt, ssm_a, gate, beta, T, K);
+    if (HV == 32) launch_cluster(dim3(1, 1, GP_S), gdn_gating_proj_kernel<__nv_bfloat16, 32>, grid, dim3(128), 0, (cudaStream_t) stream, xb, w_ab, dt, ssm_a, gate, beta, T, K);
+    else launch_cluster(dim3(1, 1, GP_S), gdn_gating_proj_kernel<__nv_bfloat16, 48>, grid, dim3(128), 0, (cudaStream_t) stream, xb, w_ab, dt, ssm_a, gate, beta, T, K);
     check("gdn_gating_proj");
 }
 

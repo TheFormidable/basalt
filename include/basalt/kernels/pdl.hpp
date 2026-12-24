@@ -153,6 +153,52 @@ inline void launch_pdl(void (*kernel)(KArgs...), dim3 grid, dim3 block, size_t s
     kernel<<<grid, block, smem, stream>>>(args...);
 }
 
+/// launch_pdl of a kernel declared with __cluster_dims__(cluster).  clang ignores that attribute for NVIDIA targets, so
+/// there the cluster shape goes with the launch; without it every block would be a cluster of its own.
+template <typename... KArgs, typename... Args>
+inline void launch_pdl_cluster(dim3 cluster, void (*kernel)(KArgs...), dim3 grid, dim3 block, size_t smem,
+                               cudaStream_t stream, Args... args) {
+#if defined(__clang__)
+    cudaLaunchAttribute at[2];
+    at[0].id = cudaLaunchAttributeClusterDimension;
+    at[0].val.clusterDim.x = cluster.x;
+    at[0].val.clusterDim.y = cluster.y;
+    at[0].val.clusterDim.z = cluster.z;
+    cudaLaunchConfig_t cfg{};
+    cfg.gridDim = grid;
+    cfg.blockDim = block;
+    cfg.dynamicSmemBytes = smem;
+    cfg.stream = stream;
+    cfg.attrs = at;
+    cfg.numAttrs = 1;
+#if defined(PDL_LAUNCH)
+    PdlState& ps = pdl_state();
+    if (ps.on) {
+        if (ps.plain > 0) {
+            --ps.plain;
+        } else if (pdl_kernel_ok((const void*) kernel)) {
+            at[1].id = cudaLaunchAttributeProgrammaticStreamSerialization;
+            at[1].val.programmaticStreamSerializationAllowed = 1;
+            cfg.numAttrs = 2;
+        }
+    }
+#endif
+    // an error stays for the caller's launch check
+    if (cudaLaunchKernelEx(&cfg, kernel, args...) == cudaSuccess && cfg.numAttrs == 2) ++pdl_count();
+#else
+    (void) cluster;
+    launch_pdl(kernel, grid, block, smem, stream, args...);
+#endif
+}
+
+/// The plain launch (outside any PdlScope) of a kernel declared with __cluster_dims__(cluster).
+template <typename... KArgs, typename... Args>
+inline void launch_cluster(dim3 cluster, void (*kernel)(KArgs...), dim3 grid, dim3 block, size_t smem, cudaStream_t stream,
+                           Args... args) {
+    const PdlScope off(false);
+    launch_pdl_cluster(cluster, kernel, grid, block, smem, stream, args...);
+}
+
 /// True when launch_pdl would launch `func` with the programmatic attribute on this thread right now
 /// (mirrors its check without consuming the scope's plain count). The kernel must carry its wait only then.
 inline bool pdl_will_launch(const void* func) {
