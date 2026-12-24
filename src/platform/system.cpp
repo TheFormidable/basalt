@@ -361,7 +361,7 @@ ProcessMemory process_memory() {
     if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t) &vm, &n) == KERN_SUCCESS) {
         m.rss_mib = (vm.resident_size + 0xfffff) >> 20;       // rounded up: a small process holds under 1 MiB
         m.footprint_mib = (vm.phys_footprint + 0xfffff) >> 20;
-        m.commit_mib = vm.compressed >> 20;
+        m.swap_mib = vm.compressed >> 20;   // compressed memory is what macOS pages out to first
     }
     task_events_info_data_t ev{};
     n = TASK_EVENTS_INFO_COUNT;
