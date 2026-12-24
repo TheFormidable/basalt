@@ -326,7 +326,7 @@ if(BUILD_TESTING)
   # The transfer-failure paths are reached by GNU ld's --wrap, which symbolizes the runtime calls. The Windows
   # linker has no equivalent, so that one program is not built here; the same source builds the ordinary snapshot
   # test above, which does port.
-  if(NOT WIN32)
+  if(NOT WIN32 AND NOT APPLE)
     add_executable(conversation_transfer_test tests/core/conversation_validation_test.cpp)
     target_compile_definitions(conversation_transfer_test PRIVATE CONVERSATION_TEST_TRANSFERS)
     target_link_options(conversation_transfer_test PRIVATE

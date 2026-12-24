@@ -91,6 +91,11 @@ function(basalt_check_build_tools)
       set(CMAKE_CUDA_COMPILER "${_nvcc}" CACHE FILEPATH "The CUDA compiler")
     endif()
   endif()
+  # macOS: NVIDIA ships no nvcc; the CUDA compiler is clang, whose --version names no CUDA release
+  if(CMAKE_HOST_APPLE)
+    message(STATUS "basalt: CUDA compiler ${_nvcc} (clang, macOS)")
+    return()
+  endif()
   execute_process(COMMAND "${_nvcc}" --version OUTPUT_VARIABLE _out ERROR_VARIABLE _out RESULT_VARIABLE _rc)
   if(NOT _rc EQUAL 0 OR NOT _out MATCHES "release ([0-9]+\\.[0-9]+)")
     _basalt_requirement_failed("${_nvcc} does not run (`nvcc --version` failed): reinstall CUDA ${BASALT_CUDA_MIN} or "

@@ -86,6 +86,11 @@ message(STATUS "basalt: CUDA arch ${CMAKE_CUDA_ARCHITECTURES}")
 # program never needs a cudart library at run time; only the driver's own library loads. cuBLAS is reached through
 # `cublas_library` (cmake/cublas.cmake), never linked.
 set(_gpu_runtime_target CUDA::cudart_static)
+if(APPLE)
+  # the macOS toolkit tree (xnu-nvg) has the shared runtime only
+  set(_gpu_runtime_target CUDA::cudart)
+  set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
+endif()
 set(_gpu_include_directories ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
 
 # MSVC reports __cplusplus as 199711L unless /Zc:__cplusplus is given. cuda.h applies alignas(TENSOR_MAP_ALIGN) to
