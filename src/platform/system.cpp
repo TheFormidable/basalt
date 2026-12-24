@@ -21,8 +21,10 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#if !defined(__APPLE__)
 #include <linux/ioprio.h>
 #include <sys/syscall.h>
+#endif
 #include <sys/stat.h>
 #if defined(__APPLE__)
 #include <mach/mach.h>
