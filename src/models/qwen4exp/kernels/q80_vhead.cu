@@ -918,7 +918,7 @@ void q80p_vhead_begin(void* link) {
 
 bool q80p_vhead_link_failed(const void* link) {
     auto* words = static_cast<const unsigned*>(link);
-    const unsigned error = std::atomic_ref<const unsigned>(words[kLinkErr]).load(std::memory_order_acquire);
+    const unsigned error = std::atomic_ref<unsigned>(const_cast<unsigned&>(words[kLinkErr])).load(std::memory_order_acquire);
     return error != 0u && error == words[kLinkSeq];
 }
 

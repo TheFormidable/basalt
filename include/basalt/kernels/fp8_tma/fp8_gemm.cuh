@@ -7,6 +7,7 @@
 //
 // Operands: activation codes [tokens][k] E4M3 with one FP32 scale per token, weight codes [rows][k] E4M3 with one
 // BF16 scale per row; out[token][row] = sum_k x[token][k] * w[row][k] * x_scale[token] * w_scale[row].
+// Modified for the macOS port (docs/macos.md lists the changes).
 #pragma once
 
 #include "basalt/kernels/fp8_tma/common.cuh"
@@ -796,7 +797,7 @@ struct SwiGluTokenMajorMmaEpilogue {
         }();
         constexpr int threads = S::kThreads - producers;
         const int tid = static_cast<int>(threadIdx.x) - producers, warp = tid >> 5, lane = tid & 31;
-        const auto synchronize = [] {
+        const auto synchronize = [=] {
             if constexpr (producers)
                 asm volatile("bar.sync 1, %0;" ::"r"(threads) : "memory");
             else
@@ -881,7 +882,7 @@ struct SharedA8Epilogue {
         const int tid = threadIdx.x - producers, warp = tid / 32, lane = tid % 32;
         const int token = (warp / S::kWarpsRows) * S::kWarpTokens + lane / 4;
         const int row = (warp % S::kWarpsRows) * S::kWarpRows + 2 * (lane & 3);
-        const auto synchronize = [] {
+        const auto synchronize = [=] {
             if constexpr (producers)
                 asm volatile("bar.sync 1, %0;" : : "r"(threads) : "memory");
             else

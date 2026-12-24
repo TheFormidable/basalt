@@ -97,7 +97,7 @@ bool Verifier::release_gpu_waits(int timeout_ms) {
 std::string Verifier::dm_note() const {
     const DecMoe* d = dm_;
     if (d == nullptr) return "";
-    auto rd = [](const uint32_t* p) { return std::atomic_ref<const uint32_t>(*p).load(std::memory_order_acquire); };
+    auto rd = [](const uint32_t* p) { return std::atomic_ref<uint32_t>(const_cast<uint32_t&>(*p)).load(std::memory_order_acquire); };
     const uint32_t seq = rd(h_seq_);
     std::string s = "; device plan: ring " + std::to_string(seq) + " published";
     if (seq >= 1 && (int64_t) seq <= d->rings) {

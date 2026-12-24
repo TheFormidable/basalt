@@ -15,6 +15,7 @@
 //
 // Adapts the launch protocol of Infernix's decode products (Apache-2.0, by Ian Ranson and the Infernix contributors;
 // see THIRD_PARTY_LICENSES): weights staged before the PDL wait, dependents started once the weights are read.
+// Modified for the macOS port (docs/macos.md lists the changes).
 #pragma once
 
 #include "basalt/kernels/narrow_bf16.cuh"
@@ -505,7 +506,15 @@ __global__ void __launch_bounds__(Cfg<F, RS, NM, CH, ST>::kThreads * CS / MW, 1)
             // and the last ticket acquires every preceding slice before the second barrier.
             __syncthreads();
             if (threadIdx.x == 0)
+#ifdef __clang__   // clang has no __nv_atomic builtins: the same atomic in PTX
+            {
+                int before;
+                asm volatile("atom.acq_rel.gpu.global.add.s32 %0, [%1], %2;" : "=r"(before) : "l"(gtick + tile), "r"(1) : "memory");
+                last = before == ks - 1;
+            }
+#else
                 last = __nv_atomic_fetch_add(gtick + tile, 1, __NV_ATOMIC_ACQ_REL, __NV_THREAD_SCOPE_DEVICE) == ks - 1;
+#endif
             __syncthreads();
             final_block = last;
             if (final_block) {

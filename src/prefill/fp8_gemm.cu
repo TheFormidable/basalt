@@ -17,6 +17,7 @@
 // ends), the consumers write their rounded values into the tile and TMA stores write it out, so no thread waits on a
 // load or a store of its own; the tile's token scales are copied into shared memory at the block's start for the same
 // reason.  FP32 outputs go straight from the accumulators.
+// Modified for the macOS port (docs/macos.md lists the changes).
 #include "basalt/prefill/fp8_gemm.hpp"
 
 #include <cuda.h>
@@ -92,7 +93,7 @@ __device__ __forceinline__ void ldsm2(unsigned& r0, unsigned& r1, unsigned a) {
 // m16n8k32 e4m3 x e4m3 -> f32, block-scaled with both scales 0x7f (2^0): the raw dot product at full accumulate rate
 __device__ __forceinline__ void mma_e4m3(float& c0, float& c1, float& c2, float& c3, unsigned a0, unsigned a1, unsigned a2,
                                          unsigned a3, unsigned b0, unsigned b1) {
-    constexpr unsigned short z = 0;
+    unsigned short z = 0;
     asm volatile("mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X.m16n8k32.row.col.f32.e4m3.e4m3.f32.ue8m0 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {%11,%12}, {%13}, {%14,%15};\n"
                  : "+f"(c0), "+f"(c1), "+f"(c2), "+f"(c3)

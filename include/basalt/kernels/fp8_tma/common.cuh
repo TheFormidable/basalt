@@ -3,6 +3,7 @@
 // cp.async and mbarrier/TMA pipelines, warp and block reductions, BF16 and E4M3 conversions, PDL, launch helpers.
 // Sources: ninfer src/ops/common/{cuda/memory,mma,pipeline,reduce,numeric/math,convert,quant/fp8}.cuh,
 // src/core/pdl.cuh, src/ops/common/host/launch.h.
+// Modified for the macOS port (docs/macos.md lists the changes).
 #pragma once
 
 #include "basalt/log.hpp"
@@ -119,9 +120,9 @@ __device__ __forceinline__ void mma_bf16(float& c0, float& c1, float& c2, float&
 // existing row scales in FP32 after the MMA. No operand repacking is needed.
 __device__ __forceinline__ void mma_fp8_e4m3(float& c0, float& c1, float& c2, float& c3, unsigned a0, unsigned a1,
                                              unsigned a2, unsigned a3, unsigned b0, unsigned b1) {
-    constexpr unsigned kUnitScale8 = 0x7Fu;
-    constexpr unsigned short kScaleBlockId = 0;
-    constexpr unsigned short kScaleThreadId = 0;
+    unsigned kUnitScale8 = 0x7Fu;
+    unsigned short kScaleBlockId = 0;
+    unsigned short kScaleThreadId = 0;
     asm volatile("mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X."
                  "m16n8k32.row.col.f32.e4m3.e4m3.f32.ue8m0 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, "

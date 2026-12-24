@@ -1,5 +1,6 @@
 // src/models/mistral5/kernels/bench_mma_peak.cu - register-resident throughput probe of the block-scaled W4A8 MMA
 // (mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X.m16n8k32 ... e4m3.e2m1 ... ue8m0).
+// Modified for the macOS port (docs/macos.md lists the changes).
 #include "bench_mma_peak.hpp"
 
 #include <cuda_runtime.h>
@@ -18,8 +19,8 @@ constexpr double kFlopPerMma = 2.0 * 16.0 * 8.0 * 32.0;
 
 __device__ __forceinline__ void mma_w4a8(float* c, unsigned a0, unsigned a1, unsigned a2, unsigned a3, unsigned b0,
                                          unsigned b1, unsigned sfa, unsigned sfb) {
-    constexpr unsigned short kBid = 0;
-    constexpr unsigned short kTid = 0;
+    unsigned short kBid = 0;
+    unsigned short kTid = 0;
     asm volatile("mma.sync.aligned.kind::mxf8f6f4.block_scale.scale_vec::1X.m16n8k32.row.col.f32.e4m3.e2m1.f32.ue8m0 "
                  "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3}, {%10}, {%11,%12}, {%13}, {%14,%15};\n"
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])

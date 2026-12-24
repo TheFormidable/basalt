@@ -25,7 +25,7 @@ struct PkShared {
 // optional stage stamps (PkMoeArgs::trace): device nanosecond clock folded into min/max/sum slots
 __device__ __forceinline__ unsigned long long pk_now() {
     unsigned long long t;
-    asm volatile("mov.u64 %0, %globaltimer;" : "=l"(t));
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
     return t;
 }
 __device__ __forceinline__ void pk_tmin(unsigned long long* t, int slot) { atomicMin(t + slot, pk_now()); }

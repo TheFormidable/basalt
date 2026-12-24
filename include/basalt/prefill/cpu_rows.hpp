@@ -44,7 +44,12 @@ inline cudaError_t copy_cpu_inputs(float* host, const float* x, size_t width, co
     cudaMemcpyAttributes attr{};
     attr.srcAccessOrder = cudaMemcpySrcAccessOrderStream;
     size_t first = 0;
+#if CUDART_VERSION >= 13000
     return cudaMemcpyBatchAsync(dst.data(), src.data(), bytes.data(), runs, &attr, &first, 1, stream);
+#else   // CUDA 12.8 and 12.9 also report the copy that failed
+    size_t failed = 0;
+    return cudaMemcpyBatchAsync(dst.data(), src.data(), bytes.data(), runs, &attr, &first, 1, &failed, stream);
+#endif
 }
 
 }  // namespace basalt::prefill

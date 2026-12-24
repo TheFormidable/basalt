@@ -233,7 +233,7 @@ size_t dec_moe_peer_scratch_bytes(int n_embd, int n_ff) {
 
 std::string dec_moe_peer_diag(const uint32_t* d) {
     if (!d) return "";
-    const uint32_t r = std::atomic_ref<const uint32_t>(d[0]).load(std::memory_order_acquire);
+    const uint32_t r = std::atomic_ref<uint32_t>(const_cast<uint32_t&>(d[0])).load(std::memory_order_acquire);
     if (!r) return "";
     const char* why = r == 1u ? "a wait past the limit" : r == 2u ? "a group of more entries than tokens"
                     : r == 3u ? "released by the host" : "unknown";
