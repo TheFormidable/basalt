@@ -7,6 +7,8 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -56,6 +58,17 @@ bool same(const char* what, const void* a, const void* b, size_t bytes) {
     size_t d = 0;
     for (size_t i = 0; i < bytes; ++i) d += x[i] != y[i];
     if (d) std::printf("  %s: %zu bytes differ\n", what, d);
+    if (d && std::strcmp(what, "y16") != 0 && std::strcmp(what, "yq") != 0) {   // fp32: the largest gap over the largest value
+        double gap = 0, top = 0;
+        for (size_t i = 0; i + 4 <= bytes; i += 4) {
+            float u, v;
+            std::memcpy(&u, &x[i], 4);
+            std::memcpy(&v, &y[i], 4);
+            gap = std::max(gap, std::fabs((double) u - v));
+            top = std::max(top, std::fabs((double) u));
+        }
+        std::printf("  %s: max relative gap %.3g\n", what, top > 0 ? gap / top : gap);
+    }
     return d == 0;
 }
 

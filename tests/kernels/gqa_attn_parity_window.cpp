@@ -354,7 +354,21 @@ void decode_frozen_checks(int& fails) {
     // The hashes below are those of the kernel before its next-chunk fetch; a change that must not move a bit leaves them as they are.
     {
         std::mt19937 hr(99);
+#ifdef _LIBCPP_VERSION   // libc++ returns each pair of draws in the other order: libstdc++'s order, for its hashes
+        struct GnuNormal {
+            std::normal_distribution<float> d{0.f, 1.f};
+            float held = 0.f;
+            bool has = false;
+            float operator()(std::mt19937& r) {
+                if (has) { has = false; return held; }
+                held = d(r);
+                has = true;
+                return d(r);
+            }
+        } hn;
+#else
         std::normal_distribution<float> hn(0.f, 1.f);
+#endif
         const int64_t cap = 4096;
         const size_t n = (size_t) cap * NKV * HD;
         std::vector<uint16_t> hk(n), hv(n);
