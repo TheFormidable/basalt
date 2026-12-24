@@ -93,7 +93,11 @@ bool in_memory(const void* p, uint64_t bytes) {
     const uintptr_t pg = (uintptr_t) system_page_size(), at = (uintptr_t) p & ~(pg - 1), end = (uintptr_t) p + bytes;
     std::vector<unsigned char> pages((end - at + pg - 1) / pg);
     if (pages.empty()) return true;
+#ifdef __APPLE__
+    if (mincore((void*) at, end - at, (char*) pages.data()) != 0) return false;
+#else
     if (mincore((void*) at, end - at, pages.data()) != 0) return false;
+#endif
     return std::all_of(pages.begin(), pages.end(), [](unsigned char page) { return (page & 1) != 0; });
 }
 
