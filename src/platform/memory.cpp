@@ -162,6 +162,9 @@ LockResult lock_resident(void* p, uint64_t bytes, const LockProgress& progress) 
     for (uint64_t off = 0; off < bytes; off += chunk) {
         const uint64_t n = bytes - off < chunk ? bytes - off : chunk;
         int rc = mlock((uint8_t*) p + off, (size_t) n);
+#if defined(__APPLE__)
+        if (rc != 0 && errno == EAGAIN) errno = ENOMEM;   // Darwin reports the locked-memory limit as EAGAIN
+#endif
         if (rc != 0 && (errno == ENOMEM || errno == EPERM) && !raised) {
             raised = true;
             struct rlimit rl {};
@@ -170,6 +173,9 @@ LockResult lock_resident(void* p, uint64_t bytes, const LockProgress& progress) 
                 if (setrlimit(RLIMIT_MEMLOCK, &rl) == 0) rc = mlock((uint8_t*) p + off, (size_t) n);
             }
         }
+#if defined(__APPLE__)
+        if (rc != 0 && errno == EAGAIN) errno = ENOMEM;   // Darwin reports the locked-memory limit as EAGAIN
+#endif
         if (rc != 0) {
             const int err = errno;
             r.ok = off > 0;   // what it did lock stays locked; the rest of the region is merely pageable
@@ -383,6 +389,13 @@ bool pin_budget(uint64_t& limit, std::string& why, const char* luid, uint32_t no
 }
 
 #else
+#if defined(__APPLE__)
+#define BASALT_ST_MTIM(st) (st).st_mtimespec
+#define BASALT_ST_CTIM(st) (st).st_ctimespec
+#else
+#define BASALT_ST_MTIM(st) (st).st_mtim
+#define BASALT_ST_CTIM(st) (st).st_ctim
+#endif
 #ifndef MAP_HUGE_2MB
 #define MAP_HUGE_2MB (21 << 26)
 #endif
@@ -533,6 +546,9 @@ static void* alloc_region_raw(uint64_t bytes, RegionBacking& got, std::string& n
     }
 
     constexpr uint64_t kAlign = 2ull << 20;
+#if defined(__APPLE__)
+    note = "4 KB pages";   // no huge-page pool and no transparent huge pages
+#else
     {
         // Linux munmap() of a MAP_HUGETLB mapping requires the length to be a multiple of the huge page size (2 MiB);
         // round up here and record the rounded length in mapping_bytes so free_region() releases it without EINVAL.
@@ -561,6 +577,7 @@ static void* alloc_region_raw(uint64_t bytes, RegionBacking& got, std::string& n
         note = "MAP_HUGETLB unavailable (needed " + std::to_string(need) + " 2 MiB pages, vm.nr_hugepages=" +
                (have_pool ? std::to_string(pool) : std::string("?")) + "); using 4 KB pages";
     }
+#endif
     // No hugetlb mapping: a 2 MiB-aligned anonymous mapping with MADV_HUGEPAGE where the kernel's defrag policy
     // gives huge pages without stalling the fault, so transparent huge pages can back the arena. The CPU expert
     // pool streams whole experts out of this arena; with 4 KB pages every 3 MB expert costs ~750 TLB misses.
@@ -635,8 +652,8 @@ std::string arena_source_version(const std::string& path) {
     struct stat st{};
     if (::stat(path.c_str(), &st) != 0) return {};
     return std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
-           std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) + ":" +
-           std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+           std::to_string(BASALT_ST_MTIM(st).tv_sec) + ":" + std::to_string(BASALT_ST_MTIM(st).tv_nsec) + ":" +
+           std::to_string(BASALT_ST_CTIM(st).tv_sec) + ":" + std::to_string(BASALT_ST_CTIM(st).tv_nsec);
 }
 
 uint64_t shared_region_fill_id(const void* mapping_base, uint64_t shared_hash) {

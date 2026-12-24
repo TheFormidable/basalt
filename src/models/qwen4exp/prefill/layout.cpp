@@ -270,7 +270,7 @@ bool fp4_fused_layout(size_t T, bool src) {
 // the layer's absolute row, so the cap also covers that chunk's rows.
 size_t group_rows_cap(size_t T) {
     if (!(fp4_every_layer() && (int64_t) T >= FP4_MIN_TOKENS)) return T * K;
-    return std::min(T * K, std::max(T, (size_t) (FP4_MIN_TOKENS - 1) * K));
+    return std::min<size_t>(T * K, std::max<size_t>(T, (size_t) (FP4_MIN_TOKENS - 1) * K));
 }
 // The floats of Dm, the down products' rows.  The flat FP4 path's TMA down writes BF16 slot rows (T * K of N) and the
 // slots' assignment table after them (expert_fp4.cpp); a chunk below the streamed walk's size runs MMQ's FP32 rows.
@@ -305,8 +305,8 @@ MoeBufs moe_bufs_mmq(size_t T, int64_t n_expert, bool fused, bool fp4_fused) {
         return {gr * 2 * FF, gr * FF, xq, hq};
     }
     const size_t ts = (size_t) std::min<int64_t>((int64_t) T, stream_all_min() - 1);   // MMQ's last small chunk
-    return {std::max(ts * K * 2 * FF, (fused::group_bytes((int64_t) (T * K), (int) n_expert) + 3) / 4),
-            std::max(ts * K * FF, (fused::act_bytes((int64_t) (T * K), FF) + 3) / 4),
+    return {std::max<size_t>(ts * K * 2 * FF, (fused::group_bytes((int64_t) (T * K), (int) n_expert) + 3) / 4),
+            std::max<size_t>(ts * K * FF, (fused::act_bytes((int64_t) (T * K), FF) + 3) / 4),
             std::max(mmq::q8_bytes((int64_t) (ts * K), N), fused::act_bytes((int64_t) T, N)),
             mmq::q8_bytes((int64_t) (ts * K), FF)};
 }

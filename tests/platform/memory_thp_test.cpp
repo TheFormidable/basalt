@@ -298,7 +298,7 @@ int collapse_cases() {
                 // The aligned allocation can cross mappings. Count each overlapping mapping once,
                 // limited to the part of the buffer it covers.
                 const uintptr_t first = std::max((uintptr_t) buf, (uintptr_t) lo);
-                const uintptr_t last = std::min((uintptr_t) buf + kBytes, (uintptr_t) hi);
+                const uintptr_t last = std::min<uintptr_t>((uintptr_t) buf + kBytes, (uintptr_t) hi);
                 overlap_kb = last > first ? (last - first) / 1024 : 0;
             } else if (overlap_kb && line.rfind("AnonHugePages:", 0) == 0) {
                 huge_kb += std::min<uint64_t>(overlap_kb, std::strtoull(line.c_str() + 14, nullptr, 10));

@@ -88,7 +88,11 @@ void advise_willneed(const void* const* addrs, const uint64_t* sizes, size_t n) 
 void advise_willneed(int fd, uint64_t offset, uint64_t bytes) {
     if (fd < 0 || !read_ahead_enabled()) return;
     for (uint64_t at = 0; at < bytes; at += kAdviseStep)
+#if defined(__APPLE__)
+        macos::will_need(fd, offset + at, std::min(kAdviseStep, bytes - at));
+#else
         (void) posix_fadvise(fd, (off_t) (offset + at), (off_t) std::min(kAdviseStep, bytes - at), POSIX_FADV_WILLNEED);
+#endif
 }
 #endif
 
@@ -393,7 +397,7 @@ bool hugepage_hint_withheld() {
 }
 
 Collapse collapse_hugepages(void* p, uint64_t bytes) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     (void) p;
     (void) bytes;
     return Collapse::Unavailable;

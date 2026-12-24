@@ -246,6 +246,9 @@ int main() {
 #if defined(_WIN32)
     check(DynLib::versioned_name("avformat", 62) == "avformat-62.dll", "versioned_name follows the platform's spelling");
     const DynLib crt = DynLib::open_app("ucrtbase.dll");
+#elif defined(__APPLE__)
+    check(DynLib::versioned_name("avformat", 62) == "libavformat.62.dylib", "versioned_name follows the platform's spelling");
+    const DynLib crt = DynLib::open_app("/usr/lib/libSystem.B.dylib");   // in the dyld cache: no file, but it loads
 #else
     check(DynLib::versioned_name("avformat", 62) == "libavformat.so.62", "versioned_name follows the platform's spelling");
     const DynLib crt = DynLib::open_app("libc.so.6");
@@ -256,6 +259,8 @@ int main() {
     const std::string crt_dir = cut != std::string::npos ? crt_path.substr(0, cut) : std::string();
 #if defined(_WIN32)
     const DynLib crt_near = DynLib::open_app("ucrtbase.dll", crt_dir);
+#elif defined(__APPLE__)
+    const DynLib crt_near = DynLib::open_app("libSystem.B.dylib", crt_dir);
 #else
     const DynLib crt_near = DynLib::open_app("libc.so.6", crt_dir);
 #endif

@@ -15,6 +15,9 @@
 
 #if defined(_WIN32)
 #include "basalt/platform/win.hpp"
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <sys/sysctl.h>
 #else
 #include <pthread.h>
 #include <sched.h>
@@ -322,6 +325,9 @@ int current_cpu() {
     return cpu.Group * 64 + cpu.Number;
 }
 
+#elif defined(__APPLE__)
+// --------------------------------------------------------------------------------------------- macOS
+#include "cpu_macos.hpp"
 #else
 // --------------------------------------------------------------------------------------------- Linux
 

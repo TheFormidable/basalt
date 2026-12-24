@@ -21,6 +21,7 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include "macos_compat.hpp"
 #endif
 
 namespace basalt::platform {
@@ -204,6 +205,8 @@ std::unique_ptr<SharedMemoryRegion> SharedMemoryRegion::open_or_attach(const std
     reg->total_bytes_ = total_bytes;
     reg->is_owner_ = !existed;
     return reg;
+#elif defined(__APPLE__)
+    return nullptr;   // no memfd and no abstract socket names: each process keeps its own copy
 #else
     int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0) return nullptr;

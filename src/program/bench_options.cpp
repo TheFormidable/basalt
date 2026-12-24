@@ -5,6 +5,8 @@
 #include "bench_help.inc"   // the option lines of the usage text, from data/flags.toml
 
 #include <charconv>
+#include <cctype>
+#include <cstdlib>
 
 namespace bench_detail {
 
@@ -197,7 +199,16 @@ bool parse_args(int argc, char** argv, Options& o, std::string& err) {
         if (power_label_set) {
             const auto& v = o.power_label;
             double w = 0;
+#ifdef __APPLE__   // from_chars for floating point needs macOS 26: strtod, refusing what from_chars refuses (space, '+', hex)
+            char* end = nullptr;
+            const std::string text(v.data(), v.size());
+            w = std::strtod(text.c_str(), &end);
+            const bool plain = !text.empty() && text[0] != '+' && !std::isspace((unsigned char) text[0]) && text.find_first_of("xX") == std::string::npos;
+            const auto ec = plain && end != text.c_str() ? std::errc{} : std::errc::invalid_argument;
+            const auto ptr = v.data() + (end - text.c_str());
+#else
             const auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), w);
+#endif
             w = std::nearbyint(w);   // the row and its id use %.0f
             if (ec != std::errc{} || ptr != v.data() + v.size() || !(w >= 1 && w <= std::numeric_limits<int>::max())) {
                 err = "--power-label needs a positive number of watts for --community";

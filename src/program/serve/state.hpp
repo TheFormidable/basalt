@@ -363,7 +363,25 @@ public:
     std::optional<basalt::core::ConversationCache> conversations;
     // Only the serve thread handles the live model and the recycle pool. The worker publishes storage in its job.
     std::shared_ptr<basalt::core::ConversationPrefault> park_prefault_;
+#ifdef _LIBCPP_VERSION   // libc++ has no std::atomic<std::shared_ptr>
+    struct PrefaultJob {
+        std::shared_ptr<basalt::core::ConversationPrefault> load() const {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return job_;
+        }
+        void store(std::shared_ptr<basalt::core::ConversationPrefault> job) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                job_.swap(job);
+            }   // the job replaced ends here, outside the lock
+        }
+    private:
+        mutable std::mutex mutex_;
+        std::shared_ptr<basalt::core::ConversationPrefault> job_;
+    } park_prefault_job_;
+#else
     std::atomic<std::shared_ptr<basalt::core::ConversationPrefault>> park_prefault_job_;
+#endif
     std::thread park_prefault_worker_;
     std::atomic<uint64_t> park_prefault_wake_{0};
     std::atomic<bool> park_prefault_stop_{false}, park_prefault_disabled_{false};

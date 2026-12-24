@@ -29,6 +29,10 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "macos_compat.hpp"
+#if defined(__APPLE__)
+extern "C" { extern char** environ; }
+#endif
 #endif
 
 namespace basalt::platform {
@@ -220,7 +224,12 @@ bool spawn_piped(const std::vector<std::string>& argv, const std::string& stderr
         for (int fd : {in[0], in[1], outp[0], outp[1], lf})
             if (fd >= 0) close(fd);
     };
-    if (pipe2(in, O_CLOEXEC) != 0 || pipe2(outp, O_CLOEXEC) != 0) {
+#if defined(__APPLE__)
+    const auto make_pipe = [](int* fds) { return macos::pipe_cloexec(fds); };
+#else
+    const auto make_pipe = [](int* fds) { return pipe2(fds, O_CLOEXEC); };
+#endif
+    if (make_pipe(in) != 0 || make_pipe(outp) != 0) {
         close_all();
         err = "pipe failed";
         return false;

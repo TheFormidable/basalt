@@ -11,7 +11,11 @@
 #include "basalt/platform/win.hpp"
 #else
 #include <dlfcn.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
 #include <link.h>
+#endif
 #endif
 
 namespace basalt::platform {
@@ -119,7 +123,11 @@ void DynLib::reset() {
 #else
 DynLib DynLib::open_nvml() {
     DynLib lib;
+#if defined(__APPLE__)
+    lib.h_ = dlopen("@rpath/libnvidia-ml.dylib", RTLD_NOW);
+#else
     lib.h_ = dlopen("libnvidia-ml.so.1", RTLD_NOW);
+#endif
     return lib;
 }
 
@@ -140,6 +148,24 @@ DynLib DynLib::open_app(const std::string& file, const std::string& prefer_dir) 
 
 std::string DynLib::open_error() { return t_open_error; }
 
+#if defined(__APPLE__)
+std::string DynLib::versioned_name(const char* name, int major) {
+    return "lib" + std::string(name) + "." + std::to_string(major) + ".dylib";
+}
+
+std::string DynLib::path() const {
+    // dyld has no dlinfo: the loaded image whose handle is this one is the library. NOLOAD only looks it up.
+    if (h_ == nullptr) return std::string();
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char* name = _dyld_get_image_name(i);
+        void* h = name == nullptr ? nullptr : dlopen(name, RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+        if (h == nullptr) continue;
+        dlclose(h);   // the reference the lookup took
+        if (h == h_) return name;
+    }
+    return std::string();
+}
+#else
 std::string DynLib::versioned_name(const char* name, int major) { return "lib" + std::string(name) + ".so." + std::to_string(major); }
 
 std::string DynLib::path() const {
@@ -147,6 +173,7 @@ std::string DynLib::path() const {
     if (h_ == nullptr || dlinfo(h_, RTLD_DI_LINKMAP, &lm) != 0 || lm == nullptr || lm->l_name == nullptr) return std::string();
     return lm->l_name;
 }
+#endif
 
 void* DynLib::address(const char* name) const { return h_ == nullptr ? nullptr : dlsym(h_, name); }
 

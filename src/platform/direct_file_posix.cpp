@@ -22,6 +22,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "macos_compat.hpp"
 #if defined(__linux__) && defined(__has_include)
 #if __has_include(<linux/io_uring.h>)
 #include <linux/io_uring.h>
@@ -429,6 +430,9 @@ bool DirectFile::create_rw_body(const std::string& path, std::string& err, int w
 }
 
 bool DirectFile::finish_open(const std::string& path, std::string& err, int workers) {
+#if defined(__APPLE__)
+    impl_->no_buffering = macos::set_uncached(impl_->fd);
+#endif
     struct stat st;
     if (fstat(impl_->fd, &st) != 0) { err = "DirectFile: cannot size " + path; close(); return false; }
     impl_->size.store((uint64_t) st.st_size, std::memory_order_release);

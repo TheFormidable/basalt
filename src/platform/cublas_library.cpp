@@ -101,6 +101,8 @@ struct Loaded {
 
 #if defined(_WIN32)
 std::string file_name(const char* name) { return std::string(name) + "64_" + std::to_string(CUBLAS_VER_MAJOR) + ".dll"; }
+#elif defined(__APPLE__)
+std::string file_name(const char* name) { return "@rpath/lib" + std::string(name) + ".dylib"; }
 #else
 std::string file_name(const char* name) { return "lib" + std::string(name) + ".so." + std::to_string(CUBLAS_VER_MAJOR); }
 #endif

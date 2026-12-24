@@ -22,7 +22,14 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include "macos_compat.hpp"
+#include "basalt/platform/memory.hpp"
+#else
 #include <sys/sysmacros.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 extern "C" { extern char** environ; }
@@ -91,7 +98,11 @@ std::optional<std::string> capture_output(const std::vector<std::string>& argv, 
     return out;
 #else
     int pfd[2] = {-1, -1};
+#if defined(__APPLE__)
+    if (macos::pipe_cloexec(pfd) != 0) return std::nullopt;
+#else
     if (pipe2(pfd, O_CLOEXEC) != 0) return std::nullopt;
+#endif
     const int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (devnull < 0) {
         close(pfd[0]);
@@ -268,6 +279,9 @@ ThreadWaits threads_in_disk_wait() {
 
 int64_t process_id() { return (int64_t) getpid(); }
 
+#if defined(__APPLE__)
+std::string host_os_name() { return "macOS"; }
+#else
 std::string host_os_name() {
     std::ifstream in("/proc/sys/kernel/osrelease");
     std::string rel;
@@ -275,15 +289,20 @@ std::string host_os_name() {
     for (char& c : rel) c = (char) std::tolower((unsigned char) c);
     return rel.find("microsoft") != std::string::npos || rel.find("wsl") != std::string::npos ? "WSL2" : "Linux";
 }
+#endif
 
 std::string python_interpreter(const std::string& root) {
     const std::string venv = root + "/.venv/bin/python";
     return path_executable(venv) ? venv : "python3";
 }
 
+#if defined(__APPLE__)
+void prefer_oom_victim() {}
+#else
 void prefer_oom_victim() {
     if (std::FILE* f = std::fopen("/proc/self/oom_score_adj", "w")) { std::fputs("1000", f); std::fclose(f); }
 }
+#endif
 
 bool keep_full_speed() { return true; }   // the scheduler does not slow a process for its window's state
 bool leave_background_priority() { return false; }   // a nice value is the user's to choose here
@@ -301,10 +320,34 @@ bool stderr_is_terminal() { return isatty(STDERR_FILENO) != 0; }
 
 void set_stdio_binary() {}
 
+#if defined(__APPLE__)
+std::string meminfo_path() { return {}; }   // the OS is asked (memory_available.cpp)
+std::string self_cgroup_path() { return {}; }
+std::string cgroup_root() { return {}; }
+#else
 std::string meminfo_path() { return "/proc/meminfo"; }
 std::string self_cgroup_path() { return "/proc/self/cgroup"; }
 std::string cgroup_root() { return "/sys/fs/cgroup"; }
+#endif
 
+#if defined(__APPLE__)
+ProcessMemory process_memory() {
+    ProcessMemory m;
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t) &vm, &n) == KERN_SUCCESS) {
+        m.rss_mib = (vm.resident_size + 0xfffff) >> 20;       // rounded up: a small process holds under 1 MiB
+        m.footprint_mib = (vm.phys_footprint + 0xfffff) >> 20;
+        m.commit_mib = vm.compressed >> 20;
+    }
+    task_events_info_data_t ev{};
+    n = TASK_EVENTS_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_EVENTS_INFO, (task_info_t) &ev, &n) == KERN_SUCCESS)
+        m.faults = (unsigned long long) (unsigned) ev.pageins;
+    m.avail_mib = available_memory() >> 20;
+    return m;
+}
+#else
 ProcessMemory process_memory() {
     ProcessMemory m;
     if (std::FILE* f = std::fopen("/proc/self/stat", "r")) {
@@ -333,7 +376,11 @@ ProcessMemory process_memory() {
     m.avail_mib = kb("/proc/meminfo", "MemAvailable:") >> 10;
     return m;
 }
+#endif
 
+#if defined(__APPLE__)
+int disk_rotational(const std::string&, std::string&) { return -1; }   // not known
+#else
 int disk_rotational(const std::string& path, std::string& dev) {
     struct stat st{};
     if (::stat(path.c_str(), &st) != 0) return -1;
@@ -351,7 +398,11 @@ int disk_rotational(const std::string& path, std::string& dev) {
     }
     return -1;
 }
+#endif
 
+#if defined(__APPLE__)
+ThreadWaits threads_in_disk_wait() { return {}; }
+#else
 ThreadWaits threads_in_disk_wait() {
     ThreadWaits w;
     std::error_code ec;
@@ -370,6 +421,7 @@ ThreadWaits threads_in_disk_wait() {
     }
     return w;
 }
+#endif
 
 #endif
 

@@ -24,6 +24,27 @@ HostMemory os_memory() {
 uint64_t os_available_memory() { return os_memory().available; }
 uint64_t os_pinnable_memory() { return os_available_memory(); }
 }  // namespace
+#elif defined(__APPLE__)
+namespace {
+// The OS's own reading: the pages macOS hands out without swapping or compressing anything - free ones, clean file
+// pages and purgeable ones. free_count already holds the speculative pages, which are file pages too.
+uint64_t os_available_memory() {
+    vm_statistics64_data_t vm{};
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    const mach_port_t host = mach_host_self();
+    const kern_return_t kr = host_statistics64(host, HOST_VM_INFO64, (host_info64_t) &vm, &n);
+    mach_port_deallocate(mach_task_self(), host);
+    if (kr != KERN_SUCCESS) return 0;
+    const uint64_t file = vm.external_page_count > vm.speculative_count ? vm.external_page_count - vm.speculative_count : 0;
+    return ((uint64_t) vm.free_count + file + vm.purgeable_count) * (uint64_t) vm_kernel_page_size;
+}
+uint64_t os_pinnable_memory() { return os_available_memory(); }
+HostMemory os_memory() {
+    HostMemory m;
+    m.available = m.pinnable = m.host_available = m.host_pinnable = os_available_memory();
+    return m;
+}
+}  // namespace
 #else
 namespace {
 // One "<key>: <n> kB" line of /proc/meminfo in bytes (0 when absent).
@@ -507,6 +528,8 @@ std::string ram_low_text(uint64_t avail, uint64_t floor, bool commit) {
 void release_free_heap() {
 #if defined(_WIN32)
     (void) _heapmin();
+#elif defined(__APPLE__)
+    (void) malloc_zone_pressure_relief(nullptr, 0);
 #elif defined(__GLIBC__)
     (void) malloc_trim(0);
 #endif
