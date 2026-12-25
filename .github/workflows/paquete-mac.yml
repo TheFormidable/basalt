@@ -1,26 +1,14 @@
-name: Paquete Mac Intel (borrador)
+name: Publicar paquete Mac Intel
 on:
   push:
     branches: [paquete-mac]
 permissions:
   contents: write
 jobs:
-  borrador:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
+  publicar:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh run download 51697222601 -R TheFormidable/xnu-nvg -n motor-basalt -D art
-          mkdir bin src; tar -xzf art/basalt-bin-macos-x86_64.tar.gz -C src
-          git clone -q --depth 1 -b macos-intel-354283a https://github.com/TheFormidable/basalt fuente
-          git clone -q https://github.com/TheFormidable/xnu-nvg xnu; git -C xnu checkout -q b1a22c3ba9699632f3819836929e07ebb0816c47
-          B=$(find src -type f -name basalt | head -1); BB=$(find src -type f -name basalt-bench | head -1); chmod +x "$B" "$BB"
-          XNVG_REF=b1a22c3ba9699632f3819836929e07ebb0816c47 xnu/tools/motores/empaquetar.sh basalt "$PWD/out" "Basalt para RTX 50 (experimental). bin/basalt es el motor; el servidor va en serve/ del código (rama macos-intel-354283a, docs/macos.md): python -m serve.server --engine-bin RUTA/bin/basalt. No trae modelos." "$B" "$BB" LICENSE="$PWD/fuente/LICENSE" LICENSE="$PWD/fuente/THIRD_PARTY_LICENSES"
-          mkdir -p out/basalt/data; cp -R fuente/data/profiles out/basalt/data/
-          tar -czf out/basalt-macos-x86_64.tar.gz -C out basalt
-          (cd out && sha256sum *.tar.gz > SHA256SUMS 2>/dev/null || shasum -a 256 *.tar.gz > SHA256SUMS; cat SHA256SUMS)
-          gh release upload mac-intel-0.1 --clobber -R "$GITHUB_REPOSITORY" out/*.tar.gz out/SHA256SUMS
+        run: gh release edit mac-intel-0.1 -R "$GITHUB_REPOSITORY" --notes-file notas.md --draft=false --prerelease
