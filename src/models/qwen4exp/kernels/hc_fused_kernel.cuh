@@ -113,7 +113,11 @@ __global__ void __launch_bounds__(THREADS, 1) hc_fused_kernel(const __grid_const
             const bool lst = lst_off + (int) (lst_p + lst_s) <= SMEM;
             float* const lsm = reinterpret_cast<float*>(smem + lst_off);
             if (tid == 0) {
+#ifdef __clang__   // clang has no __nv_atomic builtins: the same relaxed load in PTX
+                asm volatile("ld.relaxed.gpu.b32 %0, [%1];" : "=r"(qpeek) : "l"(&sy->q.v) : "memory");
+#else
                 qpeek = __nv_atomic_load_n(&sy->q.v, __NV_ATOMIC_RELAXED, __NV_THREAD_SCOPE_DEVICE);
+#endif
                 while (ld_acquire(&sy->down.v) < (unsigned) CN_ND) {}
                 if (lst) {
                     asm volatile("fence.proxy.async;" ::: "memory");
