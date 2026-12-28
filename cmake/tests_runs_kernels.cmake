@@ -369,6 +369,12 @@ add_executable(mmvq_multi_parity tests/kernels/mmvq_multi_parity.cpp)
 target_include_directories(mmvq_multi_parity PRIVATE ${_gpu_include_directories})
 target_link_libraries(mmvq_multi_parity PRIVATE kernels ${_gpu_runtime_target})
 basalt_gpu_test(NAME mmvq_multi_parity COMMAND mmvq_multi_parity)
+# native_mmvq's Q1_0 (one sign bit a weight) against the dequantized reference in double, its bit order position by
+# position, and its columns bitwise alone and in a window (synthetic, GPU, no model; --bench adds weight GB/s)
+add_executable(q1_0_mmvq_parity tests/kernels/q1_0_mmvq_parity.cpp)
+target_include_directories(q1_0_mmvq_parity PRIVATE ${_gpu_include_directories})
+target_link_libraries(q1_0_mmvq_parity PRIVATE kernels ${_gpu_runtime_target})
+basalt_gpu_test(NAME q1_0_mmvq_parity COMMAND q1_0_mmvq_parity)
 # native_mmvq's MXFP8 and BF16 tensor-core rows and MMQ's MXFP8 products against exact host sums, the columns bitwise
 # alone and batched (synthetic, GPU, no model; --bench adds decode GB/s and prompt TFLOPS)
 add_executable(mmvq_mx_parity tests/kernels/mmvq_mx_parity.cu)

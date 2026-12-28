@@ -61,6 +61,10 @@ struct Q20Block {
     half d;
     uint8_t qs[16];
 };
+struct Q10Block {
+    half d;
+    uint8_t qs[16];
+};
 struct Q3KBlock {
     uint8_t hmask[32];
     uint8_t qs[64];
@@ -104,6 +108,7 @@ struct IQ4NLBlock {
 static_assert(sizeof(Q5KBlock) == 176 && alignof(Q5KBlock) == 4);
 static_assert(sizeof(Q81Block) == 36 && alignof(Q81Block) == 4);
 static_assert(sizeof(Q20Block) == 18 && alignof(Q20Block) == 2 && offsetof(Q20Block, qs) == 2);
+static_assert(sizeof(Q10Block) == 18 && alignof(Q10Block) == 2 && offsetof(Q10Block, qs) == 2);
 static_assert(sizeof(Q3KBlock) == 110 && alignof(Q3KBlock) == 2 && offsetof(Q3KBlock, qs) == 32 &&
               offsetof(Q3KBlock, scales) == 96 && offsetof(Q3KBlock, d) == 108);
 static_assert(sizeof(IQ4XSBlock) == 136 && alignof(IQ4XSBlock) == 2 &&

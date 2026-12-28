@@ -180,6 +180,22 @@ void native_q2_0_f32(const void* weights, const float* x, void* scratch_q8_1,
     native_q2_0_mmvq(weights, scratch_q8_1, y, n_in, n_out, ncols, stream);
 }
 
+void native_q1_0_mmvq(const void* weights, const void* x_q8_1, float* y,
+                      int n_in, int n_out, int ncols, void* stream) {
+    validate_shape(n_in, ncols, 128);
+    if (n_out <= 0) throw std::invalid_argument("native MMVQ requires n_out > 0");
+    validate_pointer(weights);
+    validate_pointer(x_q8_1);
+    validate_pointer(y);
+    validate_stream(stream);
+    if (ncols == 1) {
+        launch_multi_n<Q10Traits, 1>(weights, x_q8_1, y, n_in, n_out, static_cast<cudaStream_t>(stream));
+    } else {
+        launch_multi<Q10Traits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
+    }
+    launch_check();
+}
+
 void native_q3_k_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream) {
     validate_shape(n_in, ncols, 256);
@@ -658,7 +674,8 @@ void native_iq4_nl_mmvq(const void* weights, const void* x_q8_1, float* y,
 bool native_mmvq_supported(int ggml_type) noexcept {
     return ggml_type == 2 || ggml_type == 6 || ggml_type == 7 || ggml_type == 8 || ggml_type == 11 ||
            ggml_type == 12 || ggml_type == 13 || ggml_type == 14 || ggml_type == 20 ||
-           ggml_type == 23 || ggml_type == 42 || ggml_type == 16 || ggml_type == 17 || ggml_type == 18 ||
+           ggml_type == 23 || ggml_type == 41 || ggml_type == 42 || ggml_type == 16 || ggml_type == 17 ||
+           ggml_type == 18 ||
            ggml_type == 21 || ggml_type == 22 || ggml_type == 29 || ggml_type == 30 || ggml_type == 46 ||
            ggml_type == kNativeI8Row;
 }
@@ -681,6 +698,7 @@ std::size_t native_mmvq_weight_bytes(int ggml_type, int n_in, int n_out) {
     case 13: block_elems = 256; block_bytes = 176; break;
     case 14: block_elems = 256; block_bytes = 210; break;
     case 23: block_elems = 256; block_bytes = 136; break;
+    case 41: block_elems = 128; block_bytes = 18; break;
     case 42: block_elems = 64; block_bytes = 18; break;
     case 30: block_elems = 32; block_bytes = 64; break;
     case 46: block_elems = 128; block_bytes = 132; break;
@@ -744,6 +762,7 @@ void native_mmvq(int ggml_type, const void* weights, const void* x_q8_1, float* 
     case 13: native_q5_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 14: native_q6_k_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 23: native_iq4_xs_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
+    case 41: native_q1_0_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 42: native_q2_0_mmvq(weights, x_q8_1, y, n_in, n_out, ncols, stream); break;
     case 16: case 17: case 18: case 21: case 22: case 29:
         iq_mmvq(ggml_type, weights, x_q8_1, y, n_in, n_out, ncols, stream); break;

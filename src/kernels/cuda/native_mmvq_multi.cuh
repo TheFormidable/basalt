@@ -167,6 +167,37 @@ struct Q20Traits {
         return r.d2 * d8 * sumi;
     }
 };
+// Q1_0: 128 sign bits and one scale a block, four 32-value chunks, one a thread. Bit j % 8 of byte j / 8 is element j's
+// sign (set: +d), so a chunk's bits in memory order are its signs in activation order: nibble m holds the four of
+// activation word m, spread here to that word's four bytes as +1 or -1. It has no ncols = 1 kernel of its own: one
+// column runs this layout at a width of one.
+struct Q10Traits {
+    using Block = Q10Block;
+    static constexpr int DIV = 128, T = 4, KBY = 4, BPI = WARPS * WARP / 4;
+    __device__ static int kqs(int tid) { return tid % 4; }
+    struct W { int s[8]; float d; };
+    __device__ static W load(const Block* __restrict__ w, int iqs) {
+        W r;
+        r.d = w->d;
+        const uint16_t* qs = reinterpret_cast<const uint16_t*>(w->qs) + iqs * 2;   // the block is 2-byte aligned
+        const uint32_t q = uint32_t(qs[0]) | uint32_t(qs[1]) << 16;
+#pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            const uint32_t set = (((q >> (4 * m)) & 0xfu) * 0x00204081u) & 0x01010101u;   // 0x01 in the byte of each set bit
+            r.s[m] = int(~(set * 0xfeu));                                               // 0x01 where set, 0xff where clear
+        }
+        return r;
+    }
+    __device__ static float apply(const W& r, const Q81Block* __restrict__ x, int iqs) {
+        const Q81Block* chunk = x + iqs;
+        const int* q8 = reinterpret_cast<const int*>(chunk->qs);
+        int sumi = 0;
+#pragma unroll
+        for (int m = 0; m < 8; ++m) sumi = DP4A(q8[m], r.s[m], sumi);
+        const float d8 = __low2float(chunk->ds);
+        return r.d * d8 * sumi;
+    }
+};
 struct Q3KTraits {
     using Block = Q3KBlock;
     static constexpr int DIV = 256, T = 16, KBY = 8, BPI = WARPS * WARP / 16;
