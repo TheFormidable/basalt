@@ -228,7 +228,7 @@ bool launch_q80_mma(const void* weights, const void* x_q8_1, float* y, int n_in,
 }
 
 constexpr int MAX_PLANES_NCOLS = 320;
-constexpr int MAX_QUANT_NCOLS = 320;
+constexpr int MAX_QUANT_NCOLS = kNativeQuantMaxCols;
 
 void validate_shape(int n_in, int ncols, int block_elems = Q8K) {
     if (n_in <= 0 || n_in % block_elems != 0) {

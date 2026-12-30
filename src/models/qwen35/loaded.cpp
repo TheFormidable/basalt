@@ -52,7 +52,11 @@ bool block_meta(const GgufFile& gg, dense::BlockDrafter& d, int H, int n_layers,
 
 // The device bytes a weight takes: its payload in its card's weight block, 256-byte aligned (load_weights carves every
 // tensor from one allocation per card, so the planner counts exactly what the load takes).
-uint64_t weight_bytes(const TensorInfo& t) { return (tensor_payload_bytes(t) + 255) & ~(uint64_t) 255; }
+uint64_t weight_bytes(const TensorInfo& t) {
+    // the a / b projections of a Q1_0 pack are placed as BF16 (gates)
+    const bool gate = (int) t.type == kTypeQ1_0 && (t.name.ends_with(".ssm_alpha.weight") || t.name.ends_with(".ssm_beta.weight"));
+    return ((gate ? t.elements() * 2 : tensor_payload_bytes(t)) + 255) & ~(uint64_t) 255;
+}
 
 // Whether the load places tensor `name` on a card: the layers [lo, hi), and with lo == 0 the head and the drafter in use.
 bool on_card(const std::string& name, const dense::Options& o, int lo, int hi) {
@@ -240,7 +244,9 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     const int H = g.n_embd;
     // Allocate the token embedding before plan_cards() so any VRAM fallback (e.g. under WSL2's ~1 GiB pinned
     // budget) is already reflected in card 0's live free VRAM when split/peer room is measured.
-    const TensorInfo* te = need(gg, "token_embd.weight", kTypeBf16, (int64_t) H * g.n_vocab, err);
+    const int embd_type = tensors_.count("token_embd.weight") && (int) tensors_["token_embd.weight"].type == kTypeQ1_0 ? kTypeQ1_0
+                                                                                                               : kTypeBf16;
+    const TensorInfo* te = need(gg, "token_embd.weight", embd_type, (int64_t) H * g.n_vocab, err);
     if (!te) return false;
     const uint64_t embd_bytes = tensor_payload_bytes(*te);
     core::LoadItem embd_it;
@@ -265,7 +271,8 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     embd_ = embd.host;
     embd_dev_id_ = embd.device;
     plan_.add(embd_it);   // (the token embedding is never the prompt stage's)
-    w.embd = static_cast<const uint16_t*>(embd.dev);
+    w.embd = embd.dev;
+    w.embd_type = embd_type;
     if (req.gpus.cards.size() > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
     stage_file_ = stage_plan_.file(path);
     // a layer split's later layers sit on the cards that hold them; two cards stay on the second card alone
@@ -562,7 +569,7 @@ bool Loaded::layer(const GgufFile& gg, const dense::Geometry& g, int il, dense::
         if (!linear(gg, p + "attn_qkv", C, H, L.qkv, err) || !linear(gg, p + "attn_gate", VD, H, L.z, err) ||
             !linear(gg, p + "ssm_out", H, VD, L.out, err))
             return false;
-        L.w_ab = bf16_pair(gg, p + "ssm_alpha.weight", p + "ssm_beta.weight", (int64_t) HV * H, err);
+        L.w_ab = gates(gg, p + "ssm_alpha.weight", p + "ssm_beta.weight", (int64_t) HV * H, err);
         L.dt = floats(gg, p + "ssm_dt.bias", HV, err);
         L.ssm_a = floats(gg, p + "ssm_a", HV, err);
         L.conv = floats(gg, p + "ssm_conv1d.weight", (int64_t) C * g.gdn_conv, err);
@@ -799,7 +806,27 @@ const uint16_t* Loaded::bf16_pair(const GgufFile& gg, const std::string& a, cons
     return (const uint16_t*) d;
 }
 
-// `<base>.weight` (Q8_0, NVFP4_PLANES or F8_E4M3, rows x cols) and, for the last two, its tensor scale `<base>.scale`
+// The GDN's a and b projections in one BF16 buffer: a BF16 pack's as they are, a Q1_0 pack's converted from the mapping.
+const uint16_t* Loaded::gates(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err) {
+    const auto it = tensors_.find(a);
+    if (it == tensors_.end() || (int) it->second.type != kTypeQ1_0) return bf16_pair(gg, a, b, elems, err);
+    const TensorInfo* ta = need(gg, a, kTypeQ1_0, elems, err);
+    const TensorInfo* tb = ta ? need(gg, b, kTypeQ1_0, elems, err) : nullptr;
+    if (!tb) return nullptr;
+    std::vector<uint16_t> v((size_t) elems * 2);
+    q1_0_to_bf16(gg.tensor_data(*ta), (size_t) elems, v.data());
+    q1_0_to_bf16(gg.tensor_data(*tb), (size_t) elems, v.data() + elems);
+    void* d = take(v.size() * 2, a, err);
+    if (!d) return nullptr;
+    if (cudaMemcpy(d, v.data(), v.size() * 2, cudaMemcpyHostToDevice) != cudaSuccess) {
+        err = "qwen35: copying " + a + " to the card failed";
+        return nullptr;
+    }
+    dev_bytes_ += v.size() * 2;
+    return (const uint16_t*) d;
+}
+
+// `<base>.weight` (Q1_0, Q8_0, NVFP4_PLANES or F8_E4M3, rows x cols) and, for the last two, its tensor scale `<base>.scale`
 // (F32 [1]; the F8 head's may be F32 [rows], a scale per row)
 bool Loaded::linear(const GgufFile& gg, const std::string& base, int64_t rows, int64_t cols, dense::Linear& l, std::string& err) {
     auto it = tensors_.find(base + ".weight");

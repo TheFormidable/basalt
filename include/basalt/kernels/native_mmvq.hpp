@@ -26,6 +26,9 @@ namespace basalt::kernels {
 // Input floats must be finite, and their block scales/sums representable in FP16.
 std::size_t native_q8_1_bytes(int n_in, int ncols = 1);
 
+/// The most columns one native_quantize_q8_1 call takes.
+inline constexpr int kNativeQuantMaxCols = 320;
+
 // Layout for ncols > 1. false: llama.cpp's generic multi-column table (upstream), equal to ncols == 1 to
 // float rounding, speed not yet measured. true (default): the ncols == 1 layout, every column bitwise equal to a
 // single-column call. Set before

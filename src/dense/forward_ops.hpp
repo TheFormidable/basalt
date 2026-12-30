@@ -54,6 +54,17 @@ static inline bool on_wg(int type) { return type == kTypeF8 || type == kTypeNvfp
 // the scale the step after a prompt chunk product applies: an NVFP4 matrix's on MMQ (its product leaves it out), none after
 // F8 and NVFP4 planes (their products apply it)
 static inline const float* post_scale(const Linear& l) { return l.type == kTypeF8 || l.type == kTypeNvfp4Planes ? nullptr : l.scale; }
+// Q1_0 runs on the native MMVQ: q8_1 activations (a column a row of x), the block scales inside the weights
+static inline bool on_native(int type) { return type == kTypeQ1_0; }
+static inline void native_act(const float* x, void* xq, int64_t cols, int T, cudaStream_t s) {
+    const size_t row = kernels::native_q8_1_bytes((int) cols, 1);
+    for (int t = 0; t < T; t += kernels::kNativeQuantMaxCols)
+        kernels::native_quantize_q8_1(x + (size_t) t * cols, (uint8_t*) xq + (size_t) t * row, (int) cols,
+                                      std::min(kernels::kNativeQuantMaxCols, T - t), s);
+}
+static inline void native_prod(const Linear& l, const void* xq, float* y, int T, cudaStream_t s) {
+    kernels::native_mmvq(l.type, l.w, xq, y, (int) l.cols, (int) l.rows, T, s);
+}
 static inline int mmq_tile(const Model& m, int T) { return T <= kNarrow ? kNarrow : m.rows; }
 // the vocabulary rows the block drafter's head scores: the first kDraftVocab when the head is in planes or F8, else all
 static inline int64_t draft_vocab(const Model& m) {
@@ -66,6 +77,10 @@ static inline const void* wact(Model& m, const float* x, int type, int64_t cols,
     if (on_wg(type)) {
         wg::pack(x, cols, cols, T, m.ws.xq, s);
         return m.ws.xq;
+    }
+    if (on_native(type)) {
+        native_act(x, m.ws.x8, cols, T, s);
+        return m.ws.x8;
     }
     prefill::mmq::quantize(x, nullptr, m.ws.x8, type, cols, cols, mmq_tile(m, T), s);
     return m.ws.x8;
@@ -91,12 +106,21 @@ static inline const void* wnorm(Model& m, const uint16_t* x, const float* w, flo
     return wact(m, xn, type, cols, T, s);
 }
 // the window's first rows: the embedding (BF16 in the pack) into the BF16 residual, exactly
+// rows tok[0..n) of the token embedding (the pack's BF16 or Q1_0 table) in FP32
+static inline void embed_f32(const Model& m, const int32_t* tok, int n, float* out, cudaStream_t s) {
+    const int H = m.g.n_embd;
+    kernels::iq_embed_rows(m.w.embd_type, m.w.embd, kernels::iq_row_bytes(m.w.embd_type, H), tok, n, H, out, s);
+}
 static inline void embed_rows(Model& m, const int32_t* tok, int T, cudaStream_t s) {
     const int H = m.g.n_embd;
-    kernels::iq_embed_rows(30, m.w.embd, (size_t) H * 2, tok, T, H, m.ws.tmp, s);
+    embed_f32(m, tok, T, m.ws.tmp, s);
     kernels::to_bf16(m.ws.tmp, m.ws.x, (int64_t) T * H, s);
 }
 static inline void mmq_run(Model& m, const Linear& l, const void* xq, float* y, int T, cudaStream_t s) {
+    if (on_native(l.type)) {
+        native_prod(l, xq, y, T, s);
+        return;
+    }
     prefill::mmq::Product p;
     p.w = l.w;
     p.type = l.type;
@@ -209,6 +233,10 @@ static inline void gemm(Model& m, const Linear& l, float* y, int T, cudaStream_t
         prefill::fp4_dense::product(l.w, l.scale, l.rows, l.cols, m.cs.a4, m.cs.gs, T, y, l.rows, false, s);
         return;
     }
+    if (on_native(l.type)) {
+        native_prod(l, xq, y, T, s);
+        return;
+    }
     prefill::mmq::Product p;
     p.w = l.w;
     p.type = l.type;
@@ -232,6 +260,7 @@ static inline void chunk_act(Model& m, const float* x, int type, int64_t cols, i
     ChunkScratch& b = m.cs;
     if (type == kTypeF8) prefill::fp8::quantize(x, T, cols, cols, b.xq, s);
     else if (type == kTypeNvfp4Planes) prefill::fp4_dense::quantize(x, T, cols, cols, b.a4, b.gs, s);
+    else if (on_native(type)) native_act(x, b.xq, cols, T, s);
     else prefill::mmq::quantize(x, nullptr, b.xq, type, cols, cols, T, s);
 }
 

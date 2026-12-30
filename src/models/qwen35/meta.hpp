@@ -7,20 +7,40 @@
 #include "basalt/kernels/nvfp4_planes.hpp"
 #include "basalt/model/adapter.hpp"
 
+#include <cmath>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 
 namespace basalt::models::qwen35 {
 
-constexpr int kTypeF32 = 0, kTypeQ8_0 = 8, kTypeBf16 = 30, kTypeNvfp4 = 40, kTypeF8 = 44, kTypeNvfp4Planes = 45;
+constexpr int kTypeF32 = 0, kTypeQ8_0 = 8, kTypeBf16 = 30, kTypeNvfp4 = 40, kTypeQ1_0 = 41, kTypeF8 = 44, kTypeNvfp4Planes = 45;
 
 /// Why `<base>.weight`, of tensor type `type` and rows x cols, is not a matrix the dense kernels read; empty when it is.
+/// Q1_0 blocks {f16 d; 16 sign bytes, value i of a block bit i % 8 of byte i / 8, set: +d} of `elems` values (a multiple
+/// of 128) as BF16 (d to nearest even): the GDN's a / b projections, which its kernels read in BF16.
+inline void q1_0_to_bf16(const uint8_t* blocks, size_t elems, uint16_t* out) {
+    for (size_t b = 0; b < elems / 128; ++b, blocks += 18) {
+        uint16_t h;
+        std::memcpy(&h, blocks, 2);
+        const uint32_t sign = (uint32_t) (h & 0x8000u) << 16, exp = (h >> 10) & 31u, man = h & 1023u;
+        float d = exp ? std::ldexp((float) (man | 1024u), (int) exp - 25) : std::ldexp((float) man, -24);
+        uint32_t u;
+        std::memcpy(&u, &d, 4);
+        const uint16_t mag = (uint16_t) ((u + 0x7fffu + ((u >> 16) & 1u)) >> 16), neg = (uint16_t) (sign >> 16);
+        for (size_t i = 0; i < 128; ++i)
+            out[b * 128 + i] = (uint16_t) ((blocks[2 + i / 8] >> (i % 8)) & 1u ? mag : mag ^ 0x8000u) ^ neg;
+    }
+}
+
 inline std::string linear_type_error(const std::string& base, uint32_t type, int64_t rows, int64_t cols) {
     if (type == kTypeNvfp4)
         return "qwen35: " + base + ".weight is NVFP4 in ggml blocks, from a pack older than NVFP4_PLANES: re-convert the "
                "pack (tools/convert/convert.py --checkpoint, docs/model-file.md)";
-    if (type != kTypeQ8_0 && type != kTypeNvfp4Planes && type != kTypeF8)
-        return "qwen35: " + base + ".weight is " + ggml_type_name(type) + "; the dense kernels read Q8_0, NVFP4_PLANES and F8_E4M3";
+    if (type != kTypeQ1_0 && type != kTypeQ8_0 && type != kTypeNvfp4Planes && type != kTypeF8)
+        return "qwen35: " + base + ".weight is " + ggml_type_name(type) + "; the dense kernels read Q1_0, Q8_0, NVFP4_PLANES and F8_E4M3";
+    if (type == kTypeQ1_0 && cols % 128 != 0)
+        return "qwen35: " + base + ".weight: Q1_0 rows of " + std::to_string(cols) + " values (the blocks hold 128)";
     if (type == kTypeNvfp4Planes && !kernels::nvfp4p::fits(rows, cols))
         return "qwen35: " + base + ".weight: NVFP4_PLANES of " + std::to_string(rows) + " x " + std::to_string(cols) +
                " (planes need rows in 128s and 64-value groups)";

@@ -81,6 +81,7 @@ private:
     void queue(const GgufFile& gg, const TensorInfo& t, void* dst);
     const float* floats(const GgufFile& gg, const std::string& name, int64_t elems, std::string& err);
     const uint16_t* bf16_pair(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err);
+    const uint16_t* gates(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err);
     bool linear(const GgufFile& gg, const std::string& base, int64_t rows, int64_t cols, dense::Linear& l, std::string& err);
 
     model::ModelDesc desc_;
