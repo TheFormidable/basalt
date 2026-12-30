@@ -771,6 +771,43 @@ class DrafterTest(unittest.TestCase):
             t.tearDown()
 
 
+class Qwen35GgufTest(unittest.TestCase):
+    """A qwen35 GGUF of Q1_0 (type 41) matrices: the pack serves their bytes as they are."""
+
+    def test_q1_0_bytes_are_copied(self):
+        rng = np.random.default_rng(1)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            g = GGUFWriter()
+            g.add("general.architecture", "qwen35")
+            g.add("general.name", "Tiny-Q1")
+            g.add("tokenizer.ggml.tokens", TOKENS)
+            raw = {n: rng.bytes(18 * rows) for n, rows in (("token_embd.weight", 6), ("blk.0.ssm_alpha.weight", 2))}
+            for n, data in raw.items():
+                g.add_raw(n, [128, len(data) // 18], "Q1_0", data)
+            g.add_f32("blk.0.ssm_a", np.ones(2, dtype=np.float32))
+            gguf = g.write(d / "q.gguf")
+
+            def tokenizer_files(first, out_dir):
+                p = Path(out_dir) / "tokenizer.json"
+                p.write_bytes(b"{}")
+                return [p]
+            a = type("A", (), dict(gguf=[str(gguf)], mmproj=None, out=str(d / "out.basalt"), mtp_source=None, mtp_dense=None,
+                                   draft_vocab=None, name="Tiny-Q1", compat_bf16=False, no_vision=True, force=False,
+                                   sections_from=None))()
+            with mock.patch.object(convert, "export_tokenizer", tokenizer_files), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                convert.convert(a)
+            m = ModelFile(a.out)
+            tensors = json.loads(m.read("meta"))["tensors"]
+            blob = m.read("gguf")
+            for n, data in raw.items():
+                t = tensors[n]
+                self.assertEqual((t["type_id"], t["shape"]), (41, [128, len(data) // 18]))
+                self.assertEqual(blob[t["offset"]:t["offset"] + len(data)], data)
+            self.assertNotIn("experts", m.names())
+
+
 class Qwen4ExpDefaultNameTest(unittest.TestCase):
     """Qwen4Exp.default_name takes the pack name and its quant from the GGUF file name (both the plain and the
     --sections-from path); an unrecognised name carries no quant rather than a guessed one."""
