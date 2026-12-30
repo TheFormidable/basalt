@@ -108,7 +108,7 @@ int main() {
         put<uint32_t>(b, 0x46554747u);
         put<uint32_t>(b, 3);
         put<uint64_t>(b, 1);  // n_tensors
-        put<uint64_t>(b, 5);  // n_kv
+        put<uint64_t>(b, 6);  // n_kv
         put_str(b, "s.i8");  put<uint32_t>(b, (uint32_t) basalt::MetaType::I8);  put<int8_t>(b, -1);
         put_str(b, "s.i16"); put<uint32_t>(b, (uint32_t) basalt::MetaType::I16); put<int16_t>(b, -2);
         put_str(b, "s.i32"); put<uint32_t>(b, (uint32_t) basalt::MetaType::I32); put<int32_t>(b, -3);
@@ -117,6 +117,11 @@ int main() {
         put<uint32_t>(b, (uint32_t) basalt::MetaType::STRING);
         put<uint64_t>(b, 100);
         for (int i = 0; i < 100; ++i) put_str(b, "tok_" + std::to_string(i));
+        // the fold's arrays are read whole
+        put_str(b, "prism.hadamard.sign_values"); put<uint32_t>(b, (uint32_t) basalt::MetaType::ARRAY);
+        put<uint32_t>(b, (uint32_t) basalt::MetaType::I32);
+        put<uint64_t>(b, 100);
+        for (int i = 0; i < 100; ++i) put<int32_t>(b, -i);
         // 1 MXFP4 tensor [32, 2] = 34 bytes
         put_str(b, "blk.0.mx.weight");
         put<uint32_t>(b, 2);
@@ -135,7 +140,9 @@ int main() {
             ok = g.get("s.i8")->num() == -1.0 && g.get("s.i16")->num() == -2.0 &&
                  g.get("s.i32")->num() == -3.0 && g.get("s.i64")->num() == -4.0 &&
                  g.get("s.arr")->count == 100 && g.get("s.arr")->items.size() == 64 &&
-                 g.get("s.arr")->items[63].s == "tok_63" && t != nullptr && gm.in_bounds(*t, 0);
+                 g.get("s.arr")->items[63].s == "tok_63" &&
+                 g.get("prism.hadamard.sign_values")->items.size() == 100 &&
+                 g.get("prism.hadamard.sign_values")->items[99].num() == -99.0 && t != nullptr && gm.in_bounds(*t, 0);
         } catch (...) {
             ok = false;
         }

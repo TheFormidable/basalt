@@ -54,9 +54,16 @@ static inline bool on_wg(int type) { return type == kTypeF8 || type == kTypeNvfp
 // the scale the step after a prompt chunk product applies: an NVFP4 matrix's on MMQ (its product leaves it out), none after
 // F8 and NVFP4 planes (their products apply it)
 static inline const float* post_scale(const Linear& l) { return l.type == kTypeF8 || l.type == kTypeNvfp4Planes ? nullptr : l.scale; }
-// Q1_0 runs on the native MMVQ: q8_1 activations (a column a row of x), the block scales inside the weights
-static inline bool on_native(int type) { return type == kTypeQ1_0; }
-static inline void native_act(const float* x, void* xq, int64_t cols, int T, cudaStream_t s) {
+// Q1_0 and PTQ1_0 run on the native MMVQ: q8_1 activations (a column a row of x), the block scales inside the weights.
+// A folded weight's activations are rotated on the way (`gdn_out`: the input is the GDN's value heads).
+static inline bool on_native(int type) { return type == kTypeQ1_0 || type == kTypePTQ1_0; }
+static inline void native_act(const Model& m, const float* x, void* xq, int64_t cols, int T, cudaStream_t s, bool gdn_out) {
+    if (const float* signs = m.w.fold.of(cols)) {
+        const bool regroup = gdn_out && m.w.fold.gdn_grouped;
+        kernels::native_fold_q8_1(x, xq, (int) cols, T, signs, regroup ? m.g.gdn_state : 0, m.g.gdn_k_heads,
+                                  regroup ? m.g.gdn_v_heads / m.g.gdn_k_heads : 1, s);
+        return;
+    }
     const size_t row = kernels::native_q8_1_bytes((int) cols, 1);
     for (int t = 0; t < T; t += kernels::kNativeQuantMaxCols)
         kernels::native_quantize_q8_1(x + (size_t) t * cols, (uint8_t*) xq + (size_t) t * row, (int) cols,
@@ -73,13 +80,14 @@ static inline int64_t draft_vocab(const Model& m) {
 }
 
 // rows 0..T-1 of x readied for products of `type`
-static inline const void* wact(Model& m, const float* x, int type, int64_t cols, int T, cudaStream_t s) {
+static inline const void* wact(Model& m, const float* x, int type, int64_t cols, int T, cudaStream_t s,
+                              bool gdn_out = false) {
     if (on_wg(type)) {
         wg::pack(x, cols, cols, T, m.ws.xq, s);
         return m.ws.xq;
     }
     if (on_native(type)) {
-        native_act(x, m.ws.x8, cols, T, s);
+        native_act(m, x, m.ws.x8, cols, T, s, gdn_out);
         return m.ws.x8;
     }
     prefill::mmq::quantize(x, nullptr, m.ws.x8, type, cols, cols, mmq_tile(m, T), s);
@@ -106,10 +114,11 @@ static inline const void* wnorm(Model& m, const uint16_t* x, const float* w, flo
     return wact(m, xn, type, cols, T, s);
 }
 // the window's first rows: the embedding (BF16 in the pack) into the BF16 residual, exactly
-// rows tok[0..n) of the token embedding (the pack's BF16 or Q1_0 table) in FP32
+// rows tok[0..n) of the token embedding (the pack's BF16, Q1_0 or PTQ1_0 table) in FP32
 static inline void embed_f32(const Model& m, const int32_t* tok, int n, float* out, cudaStream_t s) {
     const int H = m.g.n_embd;
     kernels::iq_embed_rows(m.w.embd_type, m.w.embd, kernels::iq_row_bytes(m.w.embd_type, H), tok, n, H, out, s);
+    if (m.w.fold.embd) kernels::native_unfold_rows(out, H, n, m.w.fold.of(H), s);
 }
 static inline void embed_rows(Model& m, const int32_t* tok, int T, cudaStream_t s) {
     const int H = m.g.n_embd;
@@ -256,11 +265,11 @@ static inline void gemm(Model& m, const Linear& l, float* y, int T, cudaStream_t
 
 // a prompt chunk's FP32 rows x readied for products of `type`: E4M3 (a scale per row) or MMQ's blocks in cs.xq; for NVFP4
 // planes W4A4, E2M1 with a UE4M3 scale per 16 values against a per-row FP32 scale, in cs.a4 and cs.gs
-static inline void chunk_act(Model& m, const float* x, int type, int64_t cols, int T, cudaStream_t s) {
+static inline void chunk_act(Model& m, const float* x, int type, int64_t cols, int T, cudaStream_t s, bool gdn_out = false) {
     ChunkScratch& b = m.cs;
     if (type == kTypeF8) prefill::fp8::quantize(x, T, cols, cols, b.xq, s);
     else if (type == kTypeNvfp4Planes) prefill::fp4_dense::quantize(x, T, cols, cols, b.a4, b.gs, s);
-    else if (on_native(type)) native_act(x, b.xq, cols, T, s);
+    else if (on_native(type)) native_act(m, x, b.xq, cols, T, s, gdn_out);
     else prefill::mmq::quantize(x, nullptr, b.xq, type, cols, cols, T, s);
 }
 
@@ -363,7 +372,7 @@ static inline void win_gdn(Model& m, SessionState& st, const Layer& L, int gi, i
     if (on_wg(L.out.type)) a.y16 = (uint16_t*) b.xq;   // the out product's rows
     if (T == 1 && st.gdn_alt) a.state_out = st.gdn_alt + (size_t) gi * st.gdn_floats;   // the state after the row
     kernels::dec_gdn_rec(a, T, s);
-    prod_add(m, L.out, on_wg(L.out.type) ? b.xq : wact(m, b.y, L.out.type, g.value_width(), T, s), b.x, T, s);
+    prod_add(m, L.out, on_wg(L.out.type) ? b.xq : wact(m, b.y, L.out.type, g.value_width(), T, s, true), b.x, T, s);
 }
 
 // The routed-expert FFN's second half for T rows whose normed FP32 rows are xn and whose shared expert's output is `shared`
@@ -489,9 +498,10 @@ static inline void chunk_residual_f8(Model& m, const Linear& l, int T, cudaStrea
 }
 // x += W . a for a chunk's output projection on other matrix types (FP32 a): F8 and NVFP4 planes add into the BF16
 // residual in their epilogue (in fp32, rounded once), others through tmp
-static inline void chunk_residual(Model& m, const Linear& l, const float* a, int64_t cols, int T, cudaStream_t s) {
+static inline void chunk_residual(Model& m, const Linear& l, const float* a, int64_t cols, int T, cudaStream_t s,
+                                  bool gdn_out = false) {
     ChunkScratch& b = m.cs;
-    chunk_act(m, a, l.type, cols, T, s);
+    chunk_act(m, a, l.type, cols, T, s, gdn_out);
     if (l.type == kTypeF8) {
         chunk_residual_f8(m, l, T, s);
         return;
@@ -683,7 +693,7 @@ static inline void chunk_gdn(Model& m, SessionState& st, const Layer& L, int gi,
     }
     kernels::gdn_gating_proj(b.xn, L.w_ab, L.dt, L.ssm_a, b.gate, b.beta, T, HV, H, s);
     kernels::gdn_recurrence(state, hist, b.qkv, L.conv, b.gate, b.beta, b.z, L.gamma, g.eps, b.work, b.y, nullptr, T, s, g.gdn_gate, b.yn, nullptr, nullptr, HV);
-    chunk_residual(m, L.out, b.yn, VD, T, s);
+    chunk_residual(m, L.out, b.yn, VD, T, s, true);
 }
 
 

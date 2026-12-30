@@ -118,10 +118,26 @@ struct Geometry {
     std::string check() const;
 };
 
+/// PrismML's Hadamard-folded weights (prism.hadamard): the inputs of the native products are rotated, each input width
+/// by its own sign vector. No widths: nothing is folded.
+struct Fold {
+    int n = 0;
+    int width[4] = {};
+    const float* signs[4] = {};   ///< +-1 [width] on the card
+    bool embd = false;            ///< the token embedding's rows are stored rotated
+    bool gdn_grouped = false;     ///< a GDN's output projection takes the value heads grouped by key head
+    const float* of(int64_t w) const {
+        for (int i = 0; i < n; ++i)
+            if (width[i] == w) return signs[i];
+        return nullptr;
+    }
+};
+
 struct Weights {
     std::vector<Layer> layers;
+    Fold fold;
     const void* embd = nullptr;         ///< [n_vocab][n_embd] of embd_type, device-visible (may be mapped host memory)
-    int embd_type = 30;                 ///< BF16, or Q1_0 (41)
+    int embd_type = 30;                 ///< BF16, Q1_0 (41) or PTQ1_0 (143)
     const float* out_norm = nullptr;
     Linear head;
     Mtp mtp;

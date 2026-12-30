@@ -131,13 +131,16 @@ void write_parts(const fs::path& first, const std::vector<PartSec>& secs, unsign
 
 int main() {
     TempDir d;
+    std::string signs = "1";
+    for (int i = 1; i < 100; ++i) signs += i == 99 ? ",-1" : ",1";
     // the gguf section: two tensors at kTensorAlign
     std::string gg(2 * kTensorAlign, '\0');
     for (size_t i = 0; i < 100; ++i) gg[i] = (char) i;
     for (size_t i = 0; i < 40; ++i) gg[kTensorAlign + i] = (char) (200 + i);
     const std::string meta =
         R"({"format":"basalt","gguf_kv":{"general.architecture":"qwen4exp","qwen4exp.expert_count":512,)"
-        R"("qwen4exp.rope.freq_base":10000000.0,"tok":["a","b","c"],"neg":-3,"name":"hé"},)"
+        R"("qwen4exp.rope.freq_base":10000000.0,"tok":["a","b","c"],"neg":-3,"name":"hé",)"
+        R"("prism.hadamard.sign_values":[)" + signs + R"(]},)"
         R"("tensors":{"a.weight":{"type":"F32","type_id":0,"shape":[25],"bytes":100,"offset":0},)"
         R"("b.weight":{"type":"F32","type_id":0,"shape":[5,2],"bytes":40,"offset":4096}}})";
     basalt::core::Hc8Copy c;
@@ -184,6 +187,8 @@ int main() {
         const basalt::MetaValue* tk = g.meta().get("tok");
         check(ec && ec->u == 512 && fb && fb->num() == 1e7 && nm && nm->s == "h\xc3\xa9" && tk && tk->count == 3,
               "kv: integer, float, escaped string, array");
+        const basalt::MetaValue* sv = g.meta().get("prism.hadamard.sign_values");
+        check(sv && sv->count == 100 && sv->items.size() == 100 && sv->items[99].num() == -1.0, "kv: the fold's arrays whole");
         size_t shard = 9;
         const basalt::TensorInfo* t = g.find("b.weight", &shard);
         check(t && shard == 0 && t->shape.size() == 2 && t->shape[1] == 2 && t->type == 0 &&

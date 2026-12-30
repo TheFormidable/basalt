@@ -10,13 +10,16 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace basalt::models::qwen35 {
 
 constexpr int kTypeF32 = 0, kTypeQ8_0 = 8, kTypeBf16 = 30, kTypeNvfp4 = 40, kTypeQ1_0 = 41, kTypeF8 = 44, kTypeNvfp4Planes = 45;
+constexpr int kTypePTQ1_0 = 143;   // PrismML's ternary blocks: 26 bytes of base-3 digits and an fp16 scale per 128
 
-/// Why `<base>.weight`, of tensor type `type` and rows x cols, is not a matrix the dense kernels read; empty when it is.
 /// Q1_0 blocks {f16 d; 16 sign bytes, value i of a block bit i % 8 of byte i / 8, set: +d} of `elems` values (a multiple
 /// of 128) as BF16 (d to nearest even): the GDN's a / b projections, which its kernels read in BF16.
 inline void q1_0_to_bf16(const uint8_t* blocks, size_t elems, uint16_t* out) {
@@ -33,14 +36,91 @@ inline void q1_0_to_bf16(const uint8_t* blocks, size_t elems, uint16_t* out) {
     }
 }
 
+/// FP32 values as BF16 (to nearest even): a ternary pack keeps the GDN's a / b projections in FP32.
+inline void f32_to_bf16(const float* in, size_t n, uint16_t* out) {
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t u;
+        std::memcpy(&u, in + i, 4);
+        out[i] = (uint16_t) ((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
+    }
+}
+
+/// PrismML's prism.hadamard: the listed weights are stored as W D H, so their inputs are rotated (D the sign vector of the
+/// input width, H the normalized Walsh-Hadamard matrix on blocks of 1024), and the listed embedding stores D H's inverse.
+struct Fold {
+    std::vector<int> widths;        ///< the input widths that have a sign vector
+    std::vector<float> signs;       ///< +-1: the widths' vectors one after another
+    std::set<std::string> weights;  ///< the folded weights' names
+    bool embd = false;              ///< token_embd.weight is stored rotated
+    bool gdn_grouped = false;       ///< a folded ssm_out takes the value heads grouped by key head
+    bool present() const { return !widths.empty(); }
+    /// Where `width`'s signs start in `signs`; negative when that width has none.
+    int64_t offset(int64_t width) const {
+        int64_t at = 0;
+        for (const int w : widths) {
+            if (w == width) return at;
+            at += w;
+        }
+        return -1;
+    }
+};
+
+/// Fills `f` from the metadata; empty on success (also for a pack that folds nothing), else what the engine cannot run.
+inline std::string read_fold(const std::map<std::string, MetaValue>& kv, Fold& f) {
+    f = Fold{};
+    const auto get = [&](const char* k) -> const MetaValue* {
+        const auto it = kv.find(std::string("prism.hadamard.") + k);
+        return it == kv.end() ? nullptr : &it->second;
+    };
+    const MetaValue* version = get("version");
+    if (!version) return {};
+    const auto bad = [](const std::string& what) { return "qwen35: prism.hadamard." + what; };
+    const auto is = [&](const char* k, const char* want) {
+        const MetaValue* v = get(k);
+        return v && v->s == want;
+    };
+    if (version->num() != 1) return bad("version is not 1");
+    if (!get("block_size") || get("block_size")->num() != 1024) return bad("block_size is not 1024");
+    if (!is("transform", "normalized-sylvester-walsh-hadamard")) return bad("transform is not the Walsh-Hadamard one");
+    if (!is("axis", "input-last-dimension")) return bad("axis is not input-last-dimension");
+    if (!is("sign_mode", "explicit")) return bad("sign_mode is not explicit");
+    const MetaValue *names = get("weight_names"), *widths = get("sign_widths"), *values = get("sign_values");
+    if (!names || names->items.empty()) return bad("weight_names is missing");
+    if (!widths || widths->items.empty() || !values) return bad("sign_widths or sign_values is missing");
+    size_t total = 0;
+    std::set<int> seen;
+    for (const MetaValue& v : widths->items) {
+        const int w = (int) v.num();
+        if (w <= 0 || w % 1024 != 0 || !seen.insert(w).second) return bad("sign_widths has a width the engine does not take");
+        total += (size_t) w;
+    }
+    if (values->items.size() != total) return bad("sign_values does not fill sign_widths");
+    for (const MetaValue& v : values->items) {
+        if (v.num() != 1 && v.num() != -1) return bad("sign_values holds a value that is not 1 or -1");
+        f.signs.push_back((float) v.num());
+    }
+    if (const MetaValue* inv = get("inverse_weight_names")) {
+        for (const MetaValue& v : inv->items) {
+            if (v.s != "token_embd.weight") return bad("inverse_weight_names names " + v.s);
+            f.embd = true;
+        }
+    }
+    for (const MetaValue& v : names->items) f.weights.insert(v.s);
+    f.gdn_grouped = get("gdn_v_grouped") && get("gdn_v_grouped")->num() != 0;
+    for (const MetaValue& v : widths->items) f.widths.push_back((int) v.num());
+    return {};
+}
+
+/// Why `<base>.weight`, of tensor type `type` and rows x cols, is not a matrix the dense kernels read; empty when it is.
 inline std::string linear_type_error(const std::string& base, uint32_t type, int64_t rows, int64_t cols) {
     if (type == kTypeNvfp4)
         return "qwen35: " + base + ".weight is NVFP4 in ggml blocks, from a pack older than NVFP4_PLANES: re-convert the "
                "pack (tools/convert/convert.py --checkpoint, docs/model-file.md)";
-    if (type != kTypeQ1_0 && type != kTypeQ8_0 && type != kTypeNvfp4Planes && type != kTypeF8)
-        return "qwen35: " + base + ".weight is " + ggml_type_name(type) + "; the dense kernels read Q1_0, Q8_0, NVFP4_PLANES and F8_E4M3";
-    if (type == kTypeQ1_0 && cols % 128 != 0)
-        return "qwen35: " + base + ".weight: Q1_0 rows of " + std::to_string(cols) + " values (the blocks hold 128)";
+    if (type != kTypeQ1_0 && type != kTypePTQ1_0 && type != kTypeQ8_0 && type != kTypeNvfp4Planes && type != kTypeF8)
+        return "qwen35: " + base + ".weight is " + ggml_type_name(type) + "; the dense kernels read Q1_0, PTQ1_0, Q8_0, NVFP4_PLANES and F8_E4M3";
+    if ((type == kTypeQ1_0 || type == kTypePTQ1_0) && cols % 128 != 0)
+        return "qwen35: " + base + ".weight: " + ggml_type_name(type) + " rows of " + std::to_string(cols) +
+               " values (the blocks hold 128)";
     if (type == kTypeNvfp4Planes && !kernels::nvfp4p::fits(rows, cols))
         return "qwen35: " + base + ".weight: NVFP4_PLANES of " + std::to_string(rows) + " x " + std::to_string(cols) +
                " (planes need rows in 128s and 64-value groups)";

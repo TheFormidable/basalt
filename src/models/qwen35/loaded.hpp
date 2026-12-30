@@ -83,6 +83,7 @@ private:
     const uint16_t* bf16_pair(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err);
     const uint16_t* gates(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err);
     bool linear(const GgufFile& gg, const std::string& base, int64_t rows, int64_t cols, dense::Linear& l, std::string& err);
+    bool place_fold(const dense::Geometry& g, const model::LoadRequest& req, dense::Fold& f, std::string& err);
 
     model::ModelDesc desc_;
     dense::ModelPtr model_;
@@ -97,6 +98,9 @@ private:
     void* embd_ = nullptr;
     void* embd_dev_ = nullptr;
     int embd_dev_id_ = -1;
+    Fold fold_;                          // prism.hadamard; present() for a folded pack
+    void* fold_dev_ = nullptr;           // its sign vectors, on the main card
+    int fold_dev_id_ = -1;
     bool moe_ = false;                   // the pack is qwen35moe: routed-expert layers
     uint8_t* experts_dev_ = nullptr;     // every layer's routed experts (the drafter layer's after them)
     uint64_t layer_bytes_ = 0;           // one layer's

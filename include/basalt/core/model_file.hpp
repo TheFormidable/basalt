@@ -54,7 +54,8 @@ bool read_range(const FileRange& r, std::vector<uint8_t>& out, std::string& err)
 bool read_range_at(const FileRange& r, uint64_t off, void* dst, uint64_t n, std::string& err);
 
 /// A parsed JSON value.  Integers keep their exact value; an array keeps its first `kJsonArrayKeep` items and its
-/// full length in `count` (the source GGUF's tokenizer arrays are large and nothing reads past a sample).
+/// full length in `count` (the source GGUF's tokenizer arrays are large and nothing reads past a sample), but for the
+/// keys gguf_whole_array names.
 struct Json {
     enum class Type { Null, Bool, Int, Float, String, Array, Object };
     static constexpr size_t kJsonArrayKeep = 64;

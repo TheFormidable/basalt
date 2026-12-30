@@ -772,9 +772,15 @@ class DrafterTest(unittest.TestCase):
 
 
 class Qwen35GgufTest(unittest.TestCase):
-    """A qwen35 GGUF of Q1_0 (type 41) matrices: the pack serves their bytes as they are."""
+    """A qwen35 GGUF of Q1_0 (type 41) or PTQ1_0 (type 143) matrices: the pack serves their bytes as they are."""
 
     def test_q1_0_bytes_are_copied(self):
+        self._bytes_are_copied("Q1_0", 41, 18)
+
+    def test_ptq1_0_bytes_are_copied(self):
+        self._bytes_are_copied("PTQ1_0", 143, 28)
+
+    def _bytes_are_copied(self, type_name, type_id, block):
         rng = np.random.default_rng(1)
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -782,9 +788,9 @@ class Qwen35GgufTest(unittest.TestCase):
             g.add("general.architecture", "qwen35")
             g.add("general.name", "Tiny-Q1")
             g.add("tokenizer.ggml.tokens", TOKENS)
-            raw = {n: rng.bytes(18 * rows) for n, rows in (("token_embd.weight", 6), ("blk.0.ssm_alpha.weight", 2))}
+            raw = {n: rng.bytes(block * rows) for n, rows in (("token_embd.weight", 6), ("blk.0.ssm_alpha.weight", 2))}
             for n, data in raw.items():
-                g.add_raw(n, [128, len(data) // 18], "Q1_0", data)
+                g.add_raw(n, [128, len(data) // block], type_name, data)
             g.add_f32("blk.0.ssm_a", np.ones(2, dtype=np.float32))
             gguf = g.write(d / "q.gguf")
 
@@ -803,7 +809,7 @@ class Qwen35GgufTest(unittest.TestCase):
             blob = m.read("gguf")
             for n, data in raw.items():
                 t = tensors[n]
-                self.assertEqual((t["type_id"], t["shape"]), (41, [128, len(data) // 18]))
+                self.assertEqual((t["type_id"], t["shape"]), (type_id, [128, len(data) // block]))
                 self.assertEqual(blob[t["offset"]:t["offset"] + len(data)], data)
             self.assertNotIn("experts", m.names())
 

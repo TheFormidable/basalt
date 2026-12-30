@@ -128,6 +128,7 @@ struct JsonParser {
     const char* begin;
     std::string err;
     const std::function<bool(const std::string&)>& keep;
+    bool whole = false;   // inside a member whose arrays are read whole (gguf_whole_array)
 
     bool fail(const char* what) {
         if (err.empty()) err = std::string(what) + " at byte " + std::to_string((size_t) (p - begin));
@@ -254,7 +255,11 @@ struct JsonParser {
                 if (p >= end || *p != ':') return fail("expected ':'");
                 ++p;
                 Json child;
-                if (!value(child, depth + 1)) return false;
+                const bool outer = whole;
+                whole = whole || gguf_whole_array(key);
+                const bool parsed = value(child, depth + 1);
+                whole = outer;
+                if (!parsed) return false;
                 if (depth || !keep || keep(key)) v.members[std::move(key)] = std::move(child);
                 ws();
                 if (p < end && *p == ',') { ++p; continue; }
@@ -270,7 +275,7 @@ struct JsonParser {
             for (;;) {
                 Json child;
                 if (!value(child, depth + 1)) return false;
-                if (v.items.size() < Json::kJsonArrayKeep) v.items.push_back(std::move(child));
+                if (whole || v.items.size() < Json::kJsonArrayKeep) v.items.push_back(std::move(child));
                 ++v.count;
                 ws();
                 if (p < end && *p == ',') { ++p; continue; }

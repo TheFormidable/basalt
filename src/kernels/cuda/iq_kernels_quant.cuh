@@ -407,6 +407,23 @@ __device__ void dq_q8_0(const void* vx, int64_t ibs, dst_t* yy, int tid) {
     for (int j = 0; j < 8; ++j) y[j] = cvt<dst_t>((float) x[ib].qs[8 * il + j] * d);
 }
 
+// PTQ1_0 (the token embedding of a PrismML ternary GGUF): a superblock is two 128-value blocks of 28 bytes, 26 of base-3
+// digits then an f16 d.  Digit n of a byte q is ((q * 3^n mod 256) * 3) >> 8, and a value is (digit - 1) * d.  Elements
+// 0..79 are the digits of bytes 0..15 (sixteen bytes a digit), 80..119 of bytes 16..23 (eight a digit), 120..127 of bytes
+// 24 and 25 (two a digit).  Thread tid writes the 8 values from 8 * (tid % 16) of block tid / 16.
+template<typename dst_t>
+__device__ void dq_ptq1_0(const void* vx, int64_t ibs, dst_t* yy, int tid) {
+    const uint8_t* x = (const uint8_t*) vx + (ibs * 2 + tid / 16) * 28;
+    const float d = __half2float(*(const __half*) (x + 26));
+    for (int j = 0; j < 8; ++j) {
+        const int e = (tid % 16) * 8 + j;
+        const int digit = e < 80 ? e / 16 : e < 120 ? (e - 80) / 8 : (e - 120) / 2;
+        unsigned q = x[e < 80 ? e % 16 : e < 120 ? 16 + (e - 80) % 8 : 24 + (e - 120) % 2];
+        for (int n = 0; n < digit; ++n) q = (q * 3u) & 255u;
+        yy[tid * 8 + j] = cvt<dst_t>((float) ((int) ((q * 3u) >> 8) - 1) * d);
+    }
+}
+
 // Q1_0 (the token embedding of a 1-bit GGUF): a superblock is two 128-value blocks {f16 d; 16 sign bytes}, value i of a
 // block bit i % 8 of byte i / 8, set: +d.  Thread tid writes the 8 values of byte tid % 16 of block tid / 16.
 template<typename dst_t>
@@ -473,6 +490,7 @@ __device__ __forceinline__ void dq_dispatch(int ty, const void* vx, int64_t ibs,
         case 10: dq_q2_k(vx, ibs, y, tid); break;
         case 11: dq_q3_k(vx, ibs, y, tid); break;
         case 41: dq_q1_0(vx, ibs, y, tid); break;
+        case 143: dq_ptq1_0(vx, ibs, y, tid); break;
         case 42: dq_q2_0(vx, ibs, y, tid); break;
         case 12: dq_q4_k(vx, ibs, y, tid); break;
         case 13: dq_q5_k(vx, ibs, y, tid); break;

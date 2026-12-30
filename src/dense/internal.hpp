@@ -32,6 +32,7 @@ constexpr int kMinChunk = 512;    // the fewest a chunk is cut down to on a card
 constexpr size_t kChunkHeadroom = 256ull << 20;   // device memory a cut-down chunk leaves for the windows' graphs
 constexpr int kAttnSplits = 3;    // key splits the prompt attention may use: the most its plan picks for a full chunk
 constexpr int kTypeQ1_0 = 41;    // Q1_0 matrices of a GGUF served as stored: one sign bit a weight, a scale per 128
+constexpr int kTypePTQ1_0 = 143;  // PrismML's ternary matrices, as stored: five base-3 digits a byte, a scale per 128
 constexpr int kTypeF8 = 44;       // F8_E4M3 projections (Linear::type)
 constexpr int kTypeQ8P = 108;     // Q8_0 in planes (window_gemm Format::Q8), made at load for the decode window
 constexpr int kTypeNvfp4Planes = 45;   // NVFP4_PLANES matrices (Linear::type, nvfp4_planes.hpp)

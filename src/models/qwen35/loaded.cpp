@@ -53,8 +53,9 @@ bool block_meta(const GgufFile& gg, dense::BlockDrafter& d, int H, int n_layers,
 // The device bytes a weight takes: its payload in its card's weight block, 256-byte aligned (load_weights carves every
 // tensor from one allocation per card, so the planner counts exactly what the load takes).
 uint64_t weight_bytes(const TensorInfo& t) {
-    // the a / b projections of a Q1_0 pack are placed as BF16 (gates)
-    const bool gate = (int) t.type == kTypeQ1_0 && (t.name.ends_with(".ssm_alpha.weight") || t.name.ends_with(".ssm_beta.weight"));
+    // the a / b projections of a Q1_0 or ternary pack are placed as BF16 (gates)
+    const bool gate = ((int) t.type == kTypeQ1_0 || (int) t.type == kTypeF32) &&
+                      (t.name.ends_with(".ssm_alpha.weight") || t.name.ends_with(".ssm_beta.weight"));
     return ((gate ? t.elements() * 2 : tensor_payload_bytes(t)) + 255) & ~(uint64_t) 255;
 }
 
@@ -153,6 +154,10 @@ Loaded::~Loaded() {
         cudaFree(embd_dev_);
     }
     if (experts_dev_) cudaFree(experts_dev_);
+    if (fold_dev_) {
+        const core::OnDevice on(fold_dev_id_);
+        cudaFree(fold_dev_);
+    }
 }
 
 std::string Loaded::gpu_report(int card) const {
@@ -244,8 +249,13 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     const int H = g.n_embd;
     // Allocate the token embedding before plan_cards() so any VRAM fallback (e.g. under WSL2's ~1 GiB pinned
     // budget) is already reflected in card 0's live free VRAM when split/peer room is measured.
-    const int embd_type = tensors_.count("token_embd.weight") && (int) tensors_["token_embd.weight"].type == kTypeQ1_0 ? kTypeQ1_0
-                                                                                                               : kTypeBf16;
+    int embd_type = tensors_.count("token_embd.weight") ? (int) tensors_["token_embd.weight"].type : kTypeBf16;
+    if (embd_type != kTypeQ1_0 && embd_type != kTypePTQ1_0) embd_type = kTypeBf16;
+    if (err = read_fold(gg.metadata(), fold_); !err.empty()) return false;
+    if (fold_.present() && (req.gpus.cards.size() > 1 || moe_ || o.drafter != dense::Drafter::None)) {
+        err = "qwen35: a pack with Hadamard-folded weights runs on one card, without routed experts or a drafter";
+        return false;
+    }
     const TensorInfo* te = need(gg, "token_embd.weight", embd_type, (int64_t) H * g.n_vocab, err);
     if (!te) return false;
     const uint64_t embd_bytes = tensor_payload_bytes(*te);
@@ -273,6 +283,7 @@ bool Loaded::plan_load(const model::LoadRequest& req, core::LoadPlan& reads, std
     plan_.add(embd_it);   // (the token embedding is never the prompt stage's)
     w.embd = embd.dev;
     w.embd_type = embd_type;
+    if (fold_.present() && !place_fold(g, req, w.fold, err)) return false;
     if (req.gpus.cards.size() > 1 && !plan_cards(gg, g, o, bd_meta, req, err)) return false;
     stage_file_ = stage_plan_.file(path);
     // a layer split's later layers sit on the cards that hold them; two cards stay on the second card alone
@@ -806,16 +817,48 @@ const uint16_t* Loaded::bf16_pair(const GgufFile& gg, const std::string& a, cons
     return (const uint16_t*) d;
 }
 
-// The GDN's a and b projections in one BF16 buffer: a BF16 pack's as they are, a Q1_0 pack's converted from the mapping.
+// The sign vectors of a folded pack on the main card, and what the forward needs to know of the fold.
+bool Loaded::place_fold(const dense::Geometry& g, const model::LoadRequest& req, dense::Fold& f, std::string& err) {
+    if (fold_.widths.size() > std::size(f.width) || g.gdn_k_heads <= 0 || g.gdn_v_heads % g.gdn_k_heads != 0 ||
+        (fold_.embd && fold_.offset(g.n_embd) < 0)) {
+        err = "qwen35: the pack's prism.hadamard does not match the model's shape";
+        return false;
+    }
+    if (!req.gpus.cards.empty()) fold_dev_id_ = req.gpus.cards[0].device;
+    else (void) cudaGetDevice(&fold_dev_id_);
+    const core::OnDevice on(fold_dev_id_);
+    const size_t bytes = fold_.signs.size() * sizeof(float);
+    if (cudaMalloc(&fold_dev_, bytes) != cudaSuccess ||
+        cudaMemcpy(fold_dev_, fold_.signs.data(), bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+        err = "qwen35: placing the fold's signs on the card failed";
+        return false;
+    }
+    dev_bytes_ += bytes;
+    for (const int w : fold_.widths) {
+        f.width[f.n] = w;
+        f.signs[f.n++] = static_cast<const float*>(fold_dev_) + fold_.offset(w);
+    }
+    f.embd = fold_.embd;
+    f.gdn_grouped = fold_.gdn_grouped;
+    return true;
+}
+
+// The GDN's a and b projections in one BF16 buffer: a BF16 pack's as they are, a Q1_0 or FP32 pair converted from the
+// mapping.
 const uint16_t* Loaded::gates(const GgufFile& gg, const std::string& a, const std::string& b, int64_t elems, std::string& err) {
     const auto it = tensors_.find(a);
-    if (it == tensors_.end() || (int) it->second.type != kTypeQ1_0) return bf16_pair(gg, a, b, elems, err);
-    const TensorInfo* ta = need(gg, a, kTypeQ1_0, elems, err);
-    const TensorInfo* tb = ta ? need(gg, b, kTypeQ1_0, elems, err) : nullptr;
+    const int type = it == tensors_.end() ? -1 : (int) it->second.type;
+    if (type != kTypeQ1_0 && type != kTypeF32) return bf16_pair(gg, a, b, elems, err);
+    const TensorInfo* ta = need(gg, a, type, elems, err);
+    const TensorInfo* tb = ta ? need(gg, b, type, elems, err) : nullptr;
     if (!tb) return nullptr;
     std::vector<uint16_t> v((size_t) elems * 2);
-    q1_0_to_bf16(gg.tensor_data(*ta), (size_t) elems, v.data());
-    q1_0_to_bf16(gg.tensor_data(*tb), (size_t) elems, v.data() + elems);
+    const auto convert = [&](const TensorInfo& t, uint16_t* out) {
+        if (type == kTypeQ1_0) q1_0_to_bf16(gg.tensor_data(t), (size_t) elems, out);
+        else f32_to_bf16(reinterpret_cast<const float*>(gg.tensor_data(t)), (size_t) elems, out);
+    };
+    convert(*ta, v.data());
+    convert(*tb, v.data() + elems);
     void* d = take(v.size() * 2, a, err);
     if (!d) return nullptr;
     if (cudaMemcpy(d, v.data(), v.size() * 2, cudaMemcpyHostToDevice) != cudaSuccess) {
@@ -836,6 +879,12 @@ bool Loaded::linear(const GgufFile& gg, const std::string& base, int64_t rows, i
     }
     const int type = (int) it->second.type;
     if (err = linear_type_error(base, it->second.type, rows, cols); !err.empty()) return false;
+    // a folded pack folds every matrix, and only the native MMVQ rotates an input
+    if (fold_.present() && (!fold_.weights.count(base + ".weight") || (type != kTypeQ1_0 && type != kTypePTQ1_0) ||
+                            fold_.offset(cols) < 0)) {
+        err = "qwen35: " + base + ".weight: prism.hadamard does not fold it as the engine runs it";
+        return false;
+    }
     const TensorInfo* t = need(gg, base + ".weight", type, rows * cols, err);
     if (!t || (int64_t) t->shape[0] != cols) {
         if (err.empty()) err = "qwen35: " + base + ".weight has the wrong shape";

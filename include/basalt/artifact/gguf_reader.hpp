@@ -100,6 +100,8 @@ inline const char* ggml_type_name(uint32_t t) {
         return "NVFP4";
     case 41:
         return "Q1_0";
+    case 143:
+        return "PTQ1_0";
     case 42:
         return "Q2_0";
     case 44:
@@ -304,6 +306,10 @@ inline bool block_geometry(uint32_t t, int& elems, int& bytes) {
         elems = 128;
         bytes = 18;
         return true;
+    case 143:  // PTQ1_0 (PrismML): base-3 digits of 128 ternary values and an fp16 scale
+        elems = 128;
+        bytes = 28;
+        return true;
     case 42:
         elems = 64;
         bytes = 18;
@@ -445,7 +451,11 @@ inline void skip_value(Cursor& c, MetaType t, int depth = 0) {
     }
 }
 
-inline MetaValue read_value(Cursor& c, MetaType t, int depth = 0) {
+/// Arrays of a long list keep a sample (the tokenizer's are large and nothing reads past it), except these keys': the
+/// fold's signs and names (prism.hadamard) are read whole.
+inline bool gguf_whole_array(const std::string& key) { return key.rfind("prism.hadamard.", 0) == 0; }
+
+inline MetaValue read_value(Cursor& c, MetaType t, int depth = 0, bool whole = false) {
     if (depth > 2) throw std::runtime_error("GGUF: array nesting too deep");
     MetaValue v;
     v.type = t;
@@ -495,7 +505,7 @@ inline MetaValue read_value(Cursor& c, MetaType t, int depth = 0) {
         if (v.count > (1u << 24)) throw std::runtime_error("GGUF: implausible array length");
         v.items.reserve((size_t)std::min<uint64_t>(v.count, 64));
         for (uint64_t i = 0; i < v.count; ++i) {
-            if (i < 64) v.items.push_back(read_value(c, v.elem, depth + 1)); // keep a sample; the count is what matters
+            if (whole || i < 64) v.items.push_back(read_value(c, v.elem, depth + 1)); // else a sample; the count is what matters
             else skip_value(c, v.elem, depth + 1);
         }
         break;
@@ -619,7 +629,8 @@ private:
         for (uint64_t i = 0; i < n_kv; ++i) {
             std::string key = c.str();
             MetaType t = (MetaType)c.read<uint32_t>();
-            meta_.emplace(std::move(key), read_value(c, t));
+            const bool whole = gguf_whole_array(key);
+            meta_.emplace(std::move(key), read_value(c, t, 0, whole));
         }
         if (n_tensors > (size_ - c.pos()) / 32)
             throw std::runtime_error("GGUF: unexpected end of file in tensor directory");
