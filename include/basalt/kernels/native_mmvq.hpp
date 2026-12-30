@@ -130,6 +130,15 @@ void native_q2_0_f32(const void* weights, const float* x, void* scratch_q8_1,
 void native_q1_0_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream);
 
+// The inputs of Hadamard-folded weights (PrismML's prism.hadamard): x_q8_1 gets native_quantize_q8_1 of H D x, D the
+// `signs` of n_in (+-1) and H the normalized Walsh-Hadamard matrix on blocks of 1024 (n_in a multiple of it; columns as
+// in native_quantize_q8_1, any number). With regroup_hd > 0 the input is first regrouped from [hd, nk, rep] to
+// [hd, rep, nk] (a folded ssm_out takes the value heads that way).
+void native_fold_q8_1(const float* x, void* x_q8_1, int n_in, int ncols, const float* signs,
+                      int regroup_hd, int regroup_nk, int regroup_rep, void* stream);
+// rows of n_in floats of a table stored rotated, restored in place: row -> D H row
+void native_unfold_rows(float* x, int n_in, int rows, const float* signs, void* stream);
+
 // PTQ1_0 (type 143) as PrismML llama.cpp's block_ptq1_0 and dequantize_row_ptq1_0 define it: ternary weights, five
 // base-3 digits a byte, one fp16 scale per 128. One column runs the columns' kernel at a width of one.
 void native_ptq1_0_mmvq(const void* weights, const void* x_q8_1, float* y,

@@ -57,6 +57,7 @@
 #include "native_mmvq_staged.cuh"
 #include "native_mmvq_iq4xs_mma.cuh"
 #include "native_mmvq_q80_mma.cuh"
+#include "native_mmvq_fold.cuh"
 
 namespace basalt::kernels {
 
@@ -193,6 +194,33 @@ void native_q1_0_mmvq(const void* weights, const void* x_q8_1, float* y,
     } else {
         launch_multi<Q10Traits>(weights, x_q8_1, y, n_in, n_out, ncols, stream);
     }
+    launch_check();
+}
+
+void native_fold_q8_1(const float* x, void* x_q8_1, int n_in, int ncols, const float* signs,
+                      int regroup_hd, int regroup_nk, int regroup_rep, void* stream) {
+    validate_planes_shape(n_in, 1, FOLD_BLOCK);
+    if (ncols < 1) throw std::invalid_argument("native fold requires ncols > 0");
+    if (regroup_hd > 0 && (regroup_nk <= 0 || regroup_rep <= 0 || regroup_hd * regroup_nk * regroup_rep != n_in))
+        throw std::invalid_argument("native fold requires regroup sizes whose product is n_in");
+    validate_pointer(x);
+    validate_pointer(x_q8_1);
+    validate_pointer(signs);
+    validate_stream(stream);
+    native_fold_q8_1_kernel<<<dim3(unsigned(n_in / FOLD_BLOCK), unsigned(ncols)), FOLD_THREADS, 0,
+                             static_cast<cudaStream_t>(stream)>>>(x, signs, static_cast<Q81Block*>(x_q8_1), n_in,
+                                                                  regroup_hd, regroup_nk, regroup_rep);
+    launch_check();
+}
+
+void native_unfold_rows(float* x, int n_in, int rows, const float* signs, void* stream) {
+    validate_planes_shape(n_in, 1, FOLD_BLOCK);
+    if (rows < 1) throw std::invalid_argument("native fold requires rows > 0");
+    validate_pointer(x);
+    validate_pointer(signs);
+    validate_stream(stream);
+    native_unfold_rows_kernel<<<dim3(unsigned(n_in / FOLD_BLOCK), unsigned(rows)), FOLD_THREADS, 0,
+                               static_cast<cudaStream_t>(stream)>>>(x, signs, n_in);
     launch_check();
 }
 
