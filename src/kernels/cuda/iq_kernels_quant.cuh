@@ -407,6 +407,16 @@ __device__ void dq_q8_0(const void* vx, int64_t ibs, dst_t* yy, int tid) {
     for (int j = 0; j < 8; ++j) y[j] = cvt<dst_t>((float) x[ib].qs[8 * il + j] * d);
 }
 
+// Q1_0 (the token embedding of a 1-bit GGUF): a superblock is two 128-value blocks {f16 d; 16 sign bytes}, value i of a
+// block bit i % 8 of byte i / 8, set: +d.  Thread tid writes the 8 values of byte tid % 16 of block tid / 16.
+template<typename dst_t>
+__device__ void dq_q1_0(const void* vx, int64_t ibs, dst_t* yy, int tid) {
+    const uint8_t* x = (const uint8_t*) vx + (ibs * 2 + tid / 16) * 18;
+    const float d = __half2float(*(const __half*) x);
+    const unsigned bits = x[2 + tid % 16];
+    for (int j = 0; j < 8; ++j) yy[tid * 8 + j] = cvt<dst_t>((bits >> j) & 1u ? d : -d);
+}
+
 // BF16 (the token embedding as the checkpoint ships it): 8 values per thread.
 template<typename dst_t>
 __device__ void dq_bf16(const void* vx, int64_t ibs, dst_t* yy, int tid) {
@@ -462,6 +472,7 @@ __device__ __forceinline__ void dq_dispatch(int ty, const void* vx, int64_t ibs,
         case 23: dq_iq4_xs(vx, ibs, y, tid); break;
         case 10: dq_q2_k(vx, ibs, y, tid); break;
         case 11: dq_q3_k(vx, ibs, y, tid); break;
+        case 41: dq_q1_0(vx, ibs, y, tid); break;
         case 42: dq_q2_0(vx, ibs, y, tid); break;
         case 12: dq_q4_k(vx, ibs, y, tid); break;
         case 13: dq_q5_k(vx, ibs, y, tid); break;
