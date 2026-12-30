@@ -5,7 +5,7 @@
 
 namespace basalt::kernels {
 
-// Native GGUF Q1_0, Q2_0, Q4_0, Q5_0, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL
+// Native GGUF Q1_0, PTQ1_0, Q2_0, Q4_0, Q5_0, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL
 // and IQ4_XS / CUDA Q8_1 adapters, pinned to llama.cpp
 // 3cf03257f219afbe7334045ff7c6a06ac68c627d, generic MMVQ.
 // All pointers are device pointers, at least 4-byte aligned, with no overlap.
@@ -18,9 +18,9 @@ namespace basalt::kernels {
 // (its Q8_1 blocks at j * n_in / 32) and output column j is y + j * n_out. See
 // native_mmvq_set_multi_exact for how ncols > 1 relates to ncols == 1.
 // n_in must be a positive multiple of 32 for quantization/Q4_0/Q5_0/Q8_0/IQ4_NL,
-// 64 for Q2_0, 128 for Q1_0, or 256 for the other formats. n_out must be positive. Weights remain
+// 64 for Q2_0, 128 for Q1_0 and PTQ1_0, or 256 for the other formats. n_out must be positive. Weights remain
 // unmodified row-major GGUF blocks: Q3_K=110, Q4_K=144, Q5_K=176, Q6_K=210 and
-// IQ4_XS=136 bytes per 256 elements; Q2_0 is 18 bytes per 64 elements and Q1_0 18 bytes per 128.
+// IQ4_XS=136 bytes per 256 elements; Q2_0 is 18 bytes per 64 elements, Q1_0 18 bytes per 128 and PTQ1_0 28.
 // Q4_0/IQ4_NL=18, Q5_0=22, Q8_0=34 bytes per 32 elements.
 // Q8_1 scratch has 36 bytes per 32 elements, with no extra row padding here.
 // Input floats must be finite, and their block scales/sums representable in FP16.
@@ -129,6 +129,11 @@ void native_q2_0_f32(const void* weights, const float* x, void* scratch_q8_1,
 // 128. One column runs the columns' kernel at a width of one.
 void native_q1_0_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream);
+
+// PTQ1_0 (type 143) as PrismML llama.cpp's block_ptq1_0 and dequantize_row_ptq1_0 define it: ternary weights, five
+// base-3 digits a byte, one fp16 scale per 128. One column runs the columns' kernel at a width of one.
+void native_ptq1_0_mmvq(const void* weights, const void* x_q8_1, float* y,
+                        int n_in, int n_out, int ncols, void* stream);
 
 void native_q3_k_mmvq(const void* weights, const void* x_q8_1, float* y,
                       int n_in, int n_out, int ncols, void* stream);

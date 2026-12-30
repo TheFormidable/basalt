@@ -198,6 +198,53 @@ struct Q10Traits {
         return r.d * d8 * sumi;
     }
 };
+// PTQ1_0: 128 ternary weights and one scale a block, four 32-value chunks, one a thread. A byte holds base-3 digits:
+// digit n is three times (byte * 3^n mod 256), over 256, and the weight is the digit less one. Elements 0..79 are the
+// five digits of bytes 0..15 (sixteen bytes a digit), 80..119 those of bytes 16..23 (eight bytes a digit), 120..127 the
+// four digits of bytes 24 and 25 (two bytes a digit). So four consecutive elements are one digit of four consecutive
+// bytes, and in the tail two digits of two bytes: those read the two bytes beside three times them, one digit further.
+struct PTQ10Traits {
+    using Block = PTQ10Block;
+    static constexpr int DIV = 128, T = 4, KBY = 4, BPI = WARPS * WARP / 4;
+    __device__ static int kqs(int tid) { return tid % 4; }
+    struct W { int s[8]; float d; };
+    // the digit at p = 3^n of each byte of q, less one, as four int8; two bytes a 16-bit lane, so no product carries
+    __device__ static int trits(uint32_t q, uint32_t p) {
+        const uint32_t lo = ((q & 0x00ff00ffu) * p) & 0x00ff00ffu;
+        const uint32_t hi = (((q >> 8) & 0x00ff00ffu) * p) & 0x00ff00ffu;
+        const uint32_t v = (((lo * 3u) >> 8) & 0x00ff00ffu) | ((hi * 3u) & 0xff00ff00u);   // 0, 1 or 2 a byte
+        return int((v + 0x7f7f7f7fu) ^ 0x80808080u);
+    }
+    __device__ static W load(const Block* __restrict__ w, int iqs) {
+        W r;
+        r.d = w->d;
+        const uint32_t* q = reinterpret_cast<const uint32_t*>(w);   // 28-byte blocks of a 4-byte aligned matrix
+#pragma unroll
+        for (int m = 0; m < 8; ++m) {
+            const int e = 32 * iqs + 4 * m;
+            if (e < 120) {
+                const int n = e < 80 ? e >> 4 : (e - 80) >> 3;
+                const int b = e < 80 ? e & 15 : 16 + ((e - 80) & 7);
+                const uint32_t p = __byte_perm(0x1b090301u, 0x51u, 0x6660u | uint32_t(n));   // 3^n
+                r.s[m] = trits(q[b >> 2], p);
+            } else {
+                const uint32_t t = q[6] & 0xffffu;
+                const uint32_t t3 = (((t & 0xffu) * 3u) & 0xffu) | (((t >> 8) * 3u) & 0xffu) << 8;
+                r.s[m] = trits(t | t3 << 16, e == 120 ? 1u : 9u);
+            }
+        }
+        return r;
+    }
+    __device__ static float apply(const W& r, const Q81Block* __restrict__ x, int iqs) {
+        const Q81Block* chunk = x + iqs;
+        const int* q8 = reinterpret_cast<const int*>(chunk->qs);
+        int sumi = 0;
+#pragma unroll
+        for (int m = 0; m < 8; ++m) sumi = DP4A(q8[m], r.s[m], sumi);
+        const float d8 = __low2float(chunk->ds);
+        return r.d * d8 * sumi;
+    }
+};
 struct Q3KTraits {
     using Block = Q3KBlock;
     static constexpr int DIV = 256, T = 16, KBY = 8, BPI = WARPS * WARP / 16;
