@@ -15,6 +15,11 @@ One machine: macOS 15.8.3 on x86-64, a GeForce RTX 5050 (8 GB), 32 GB of RAM, cl
 - Memory: the run started with 20.3 GiB of RAM free and went down to 4.5 GiB.
 - `gemma4` compiles and has not been run. No other model has been built or tried. A Mac with Apple silicon cannot use this.
 
+- DeepSeek-V4.1-Flash (Unsloth 1214 UD-IQ1_S, 218 GiB pack) does **not** load on the 8 GB card, tried on macOS 26.7.5 on
+  31 December 2026 after merging upstream `d7cbd834`. Its 6.01 GiB of dense tensors and the session leave 118 MiB free,
+  and a long prompt chunk plus its 1 GiB margin asks for 2.4 to 3.7 GiB: `CUDA0 KV pool cannot back the first position`.
+  A shorter context or a smaller `--vram-reserve-mib` does not change it. It needs `--kv fp8` or `fp16`, not `int8`.
+
 ## Known problems
 
 - `dec_gdn_parity` and `gqa_attn_parity` fail, and so does `gdn_seg_split_parity` with the default flags. The last one passes
