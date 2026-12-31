@@ -22,7 +22,9 @@
 #include <psapi.h>   // K32GetProcessMemoryInfo
 #else
 #include <fcntl.h>
+#if !defined(__APPLE__)
 #include <link.h>   // dl_iterate_phdr
+#endif
 #include <pthread.h>
 #include <spawn.h>
 #if !defined(__APPLE__)
@@ -429,6 +431,7 @@ void set_stdio_binary() {}
 std::string meminfo_path() { return {}; }   // the OS is asked (memory_available.cpp)
 std::string self_cgroup_path() { return {}; }
 std::string cgroup_root() { return {}; }
+std::string arcstats_path() { return {}; }   // no ZFS ARC
 #else
 std::string meminfo_path() { return "/proc/meminfo"; }
 std::string arcstats_path() { return "/proc/spl/kstat/zfs/arcstats"; }

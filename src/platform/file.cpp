@@ -769,9 +769,14 @@ bool file_identity(int fd, std::string& out) {
 #else
     struct stat st {};
     if (::fstat(fd, &st) != 0) return false;
+#if defined(__APPLE__)
+    const timespec mt = st.st_mtimespec, ct = st.st_ctimespec;
+#else
+    const timespec mt = st.st_mtim, ct = st.st_ctim;
+#endif
     out = std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
-          std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) + ":" +
-          std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+          std::to_string(mt.tv_sec) + ":" + std::to_string(mt.tv_nsec) + ":" +
+          std::to_string(ct.tv_sec) + ":" + std::to_string(ct.tv_nsec);
     return true;
 #endif
 }

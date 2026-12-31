@@ -209,7 +209,8 @@ bool rendezvous(TpDmaBarrier& bar, std::atomic<uint64_t> TpDmaBarrier::Rank::*fi
                 const uint32_t* h_abort) {
     (bar.r[rank].*field).store(ep, std::memory_order_release);
     while ((bar.r[1 - rank].*field).load(std::memory_order_acquire) < ep) {
-        if (h_abort && std::atomic_ref<const uint32_t>(*h_abort).load(std::memory_order_acquire)) return false;
+        if (h_abort && std::atomic_ref<uint32_t>(*const_cast<uint32_t*>(h_abort))  // libc++ has no atomic_ref<const T>
+                           .load(std::memory_order_acquire)) return false;
         std::this_thread::yield();
     }
     return true;
