@@ -23,8 +23,10 @@ One machine: macOS 15.8.3 on x86-64, a GeForce RTX 5050 (8 GB), 32 GB of RAM, cl
 - The same greedy request can give different text from one run to the next.
 - A one-shot `basalt --tokens-file` run does not use the DFlash 2 drafter (upstream code, not this port) and is several times
   slower than the server. Use the server.
-- `mistral5`, `inkling2` and `deepseek41` still have kernels that declare a cluster shape clang ignores: they would read out of
+- `mistral5` and `inkling2` still have kernels that declare a cluster shape clang ignores: they would read out of
   range. Do not run them from this build.
+- After the merge of upstream `bfaaa75` (31 December 2026), `qwen4exp`, `gemma4` and `deepseek41` compile with clang 23.1.7 and
+  CUDA 12.9 on Linux. That tree has not been built on macOS or run on a card.
 
 ## Build
 
